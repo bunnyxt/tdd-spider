@@ -8,7 +8,6 @@ from queue import Queue
 import tempfile
 import unittest
 from unittest import mock
-from uuid import uuid4
 
 from psycopg.pq import TransactionStatus
 
@@ -16,7 +15,7 @@ from core import VideoRecord
 from db.write import VIDEO_RECORD_COLUMNS
 from job import BatchInsertVideoRecordJob
 from task import commit_video_records_batch, fetch_video_record_via_video_view
-from test_ingest_manifest import connection
+from test_ingest import connection
 from test_endpoint_get_video_view import expected_result
 from test_remaining_script_run_records import _load
 
@@ -30,14 +29,12 @@ class VideoRecordWriteTest(unittest.TestCase):
         records = [record, record]
         added = datetime.fromtimestamp(123, timezone.utc)
         expected = [(7, added, 10), (7, added, 11)]
-        conn, cursors = connection([expected, []])
-        run_id = uuid4()
+        conn, cursors = connection([expected])
         conn.info.transaction_status = TransactionStatus.IDLE
         conn.transaction.return_value.__enter__.side_effect = lambda: setattr(
             conn.info, 'transaction_status', TransactionStatus.INTRANS)
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': str(run_id)}), \
-                mock.patch('db.transaction.engine.connection', return_value=nullcontext(conn)), \
-                mock.patch('db.migration.before_write', return_value={'run_id': str(run_id)}), \
+        with mock.patch('db.transaction.engine.connection', return_value=nullcontext(conn)), \
+                mock.patch('db.transaction._check_transaction', return_value=None), \
                 mock.patch('db.transaction._save_failure') as save:
             result = commit_video_records_batch(records)
         self.assertEqual(result, expected)
@@ -45,7 +42,6 @@ class VideoRecordWriteTest(unittest.TestCase):
         self.assertNotIn('bvid', query.as_string())
         self.assertEqual(rows, [(added, 7, 100, 1, 2, 3, 4, 5, 6)] * 2)
         self.assertEqual(tuple(VIDEO_RECORD_COLUMNS), VideoRecord._fields[:2] + VideoRecord._fields[3:])
-        self.assertEqual([row[4].obj['id'] for row in cursors[1].executemany.call_args.args[1]], [10, 11])
         self.assertIs(records[0], record)
         self.assertEqual(record.bvid, '1AbCdEfGhJ')
         self.assertFalse(hasattr(record, 'id'))
@@ -65,7 +61,7 @@ class VideoRecordWriteTest(unittest.TestCase):
     def test_failed_batch_preserves_original_collected_input_for_manual_reconciliation(self):
         record = self.record()
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': directory, 'TDD_TRIAL_RUN_ID': ''}), \
+                mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': directory}), \
                 mock.patch('db.transaction.engine.connection', side_effect=RuntimeError('write failed')), \
                 self.assertLogs('db.transaction', level='ERROR'):
             with self.assertRaisesRegex(RuntimeError, 'write failed'):

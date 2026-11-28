@@ -19,7 +19,7 @@ from db.queries import query_video_via_aid, query_member_via_mid
 from db.values import database_value
 from test_pg_application import read_rows, read_value
 from db.basic import engine
-from db.migration import before_write
+from db.transaction import _check_transaction
 from db.profiles import _update_video_profile, _update_member_profile
 from service import MemberCard
 from test_endpoint_get_video_view import expected_result
@@ -36,14 +36,13 @@ class PostgresProfileSerializationTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
-        environment = mock.patch.dict(os.environ,{'TDD_TRIAL_RUN_ID':str(self.run_id),
-                                                  'TDD_FAILURE_DIR':directory.name})
+        environment = mock.patch.dict(os.environ,{'TDD_FAILURE_DIR':directory.name})
         environment.start()
         self.addCleanup(environment.stop)
         self.video_view = expected_result()._replace(aid=self.aid,bvid='BV'+a2b(self.aid),staff=[],
                     owner=expected_result().owner._replace(mid=self.mid))
         with engine.connection() as connection, connection.transaction():
-            before_write(connection)
+            _check_transaction(connection)
             member = TddMember(added=1,mid=self.mid,name='baseline',face='',sex='',sign='',code=0)
             values = {field:getattr(self.video_view,field) for field in
                       ('videos','tid','tname','copyright','pic','title','pubdate','desc','state','attribute','forward')}
@@ -65,13 +64,13 @@ class PostgresProfileSerializationTest(unittest.TestCase):
         def waiting_writer():
             with engine.connection() as connection:
                 with connection.transaction():
-                    before_write(connection)
+                    _check_transaction(connection)
                     pid_queue.put(connection.info.backend_pid)
                     return function(connection,**second)
         with ThreadPoolExecutor(max_workers=1) as executor:
             with engine.connection() as connection:
                 with connection.transaction():
-                    before_write(connection)
+                    _check_transaction(connection)
                     function(connection,**first)
                     future = executor.submit(waiting_writer)
                     waiting_pid = pid_queue.get(timeout=5)
@@ -133,7 +132,7 @@ class PostgresProfileSerializationTest(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=1) as executor:
             with engine.connection() as conn, conn.transaction():
-                before_write(conn)
+                _check_transaction(conn)
                 conn.execute('INSERT INTO tdd_member (added,mid,name,face,sex,sign,code) '
                              'VALUES (%s,%s,%s,%s,%s,%s,%s)',
                              (database_value('added',1),mid,'first','','','keep',0))

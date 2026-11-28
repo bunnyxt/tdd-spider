@@ -6,12 +6,11 @@ import stat
 import tempfile
 import unittest
 from unittest import mock
-from uuid import uuid4
 
 from psycopg.pq import TransactionStatus
 
 from core import VideoRecord
-from db.transaction import write
+from db.transaction import write, _check_transaction
 from db.write import insert_video_record_abnormal_change
 from service import MemberCard
 
@@ -37,8 +36,7 @@ class TransactionTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name) / 'failed'
-        environment = mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': str(self.directory),
-                                                   'TDD_TRIAL_RUN_ID': ''})
+        environment = mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': str(self.directory)})
         environment.start()
         self.addCleanup(environment.stop)
         self.connection = mock.MagicMock()
@@ -47,7 +45,7 @@ class TransactionTest(unittest.TestCase):
         pool = mock.patch('db.transaction.engine.connection', return_value=self.connection)
         pool.start()
         self.addCleanup(pool.stop)
-        guard = mock.patch('db.migration.before_write', return_value={})
+        guard = mock.patch('db.transaction._check_transaction', return_value=None)
         self.guard = guard.start()
         self.addCleanup(guard.stop)
 
@@ -62,7 +60,6 @@ class TransactionTest(unittest.TestCase):
         self.assertFalse(self.directory.exists())
 
     def test_failure_is_saved_after_one_attempt_and_preserves_input_types(self):
-        run_id = uuid4()
         payload = {'card': MemberCard(7, 'name', None, '', 'sign'),
                    'record': VideoRecord(123, 1, '1AbCdEfGhJ', 100, 1, 2, 3, 4, 5, 6),
                    'present': frozenset(('name', 'sign'))}
@@ -70,7 +67,6 @@ class TransactionTest(unittest.TestCase):
         def fail(*args, **kwargs):
             self.assertFalse(self.directory.exists(), 'input must not be persisted before DB attempt')
             raise error
-        self.guard.return_value = {'run_id': str(run_id)}
         with mock.patch.object(self.connection.transaction.return_value, '__exit__', side_effect=fail) as runner, \
              self.assertLogs('db.transaction', level='ERROR') as logs:
             with self.assertRaises(RuntimeError) as caught:
@@ -79,8 +75,8 @@ class TransactionTest(unittest.TestCase):
         runner.assert_called_once()
         path, = self.directory.glob('*.json')
         data = json.loads(path.read_text())
-        self.assertEqual((data['operation'], data['run_id'], data['commit_status']),
-                         ('save_member', str(run_id), 'unconfirmed'))
+        self.assertEqual((data['operation'], data['commit_status']),
+                         ('save_member', 'unconfirmed'))
         self.assertEqual(data['payload']['card']['values']['face'], '')
         self.assertIsNone(data['payload']['card']['values']['sex'])
         self.assertEqual(data['payload']['record']['response_type'], 'VideoRecord')
@@ -173,3 +169,19 @@ class TransactionTest(unittest.TestCase):
                 write(callback)
         callback.assert_not_called()
         self.guard.assert_not_called()
+
+
+class TransactionIsolationTest(unittest.TestCase):
+    def test_business_writes_require_an_explicit_read_committed_transaction(self):
+        conn = mock.Mock()
+        conn.info.transaction_status = TransactionStatus.IDLE
+        with self.assertRaisesRegex(RuntimeError, 'explicit transaction'):
+            _check_transaction(conn)
+        conn.execute.assert_not_called()
+        conn.info.transaction_status = TransactionStatus.INTRANS
+        for isolation in ('repeatable read', 'serializable'):
+            conn.execute.return_value.fetchone.return_value = (isolation,)
+            with self.assertRaisesRegex(RuntimeError, 'READ COMMITTED'):
+                _check_transaction(conn)
+        conn.execute.return_value.fetchone.return_value = ('read committed',)
+        _check_transaction(conn)

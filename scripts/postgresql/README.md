@@ -10,26 +10,17 @@ must already provide:
   contiguous IDs, then publish with transactional `DELETE` + `INSERT`. Its
   arguments are `member` and `video`. Concurrent refresh of one pool must fail;
   an empty eligible set is published with a warning.
-- `tdd_ingest.control`, configured with the same mode/run as the collectors.
 
 Both functions must run with invoker permissions. Use a **separate maintenance
 connection**, selected by a libpq service (`PGSERVICE`), with credentials stored
 in a protected service/passfile. Do not elevate the collector role. The
-maintenance role needs `USAGE` on `public` and `tdd_ingest`, `SELECT` on control,
+maintenance role needs `USAGE` on `public`
 and `EXECUTE` on the two functions. Pool refresh additionally needs `SELECT` on
 video/member and their relevant latest tables, plus `SELECT`, `DELETE`, and
 `INSERT` on the two pools and database `TEMPORARY` permission. Partition creation
 requires ownership of the three partitioned parents and `CREATE` on `public`;
 use an owner/maintenance role for that job, never grant this to the collector.
 An administrator can use separate libpq services for pool and partition jobs.
-These jobs need no permission to change control.
-
-Pool refresh and partition precreation are permanent maintenance jobs. Their
-`require-active-run.sql` include and trial-ID handling are migration-only:
-keep them even in formal mode until the migration wrap-up window is explicitly
-closed, then remove them together with the collector control checks. Follow
-the [retirement checklist](../../docs/postgresql.md#retiring-migration-tooling);
-do not delete the scheduled jobs or their database functions during that cleanup.
 
 From the checkout root (the wrapper resolves its SQL independently of the
 working directory):
@@ -37,12 +28,6 @@ working directory):
 ```sh
 PGSERVICE=tdd-maintenance bash scripts/postgresql/run-maintenance.sh refresh-member-pool
 ```
-
-During a trial also set `TDD_TRIAL_RUN_ID` to the active UUID. Each job takes the
-shared migration lock before reading control in READ COMMITTED, holds it through
-commit, and rejects a missing/stopped control, a mismatched trial, or a trial ID
-in formal mode. It does not silently initialize or change control. Migration
-replacement must hold the matching exclusive lock `(141376009,169)`.
 
 Each invocation logs UTC `START`, SQL results, and `SUCCESS` only after commit.
 A SQL, connection, or configuration error logs `ERROR` and exits nonzero; a

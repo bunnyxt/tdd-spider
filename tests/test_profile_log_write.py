@@ -1,14 +1,12 @@
 """Profile logs bind immutable inputs and return actual stored row snapshots."""
-import os
 import unittest
 from unittest import mock
-from uuid import uuid4
 
 from core import NewMemberLog, NewVideoLog
 from db import TddMemberLog, TddVideoLog
 from db.values import timestamp
 from db.write import append_member_logs, append_video_logs
-from test_ingest_manifest import connection
+from test_ingest import connection
 
 
 CASES = (
@@ -18,11 +16,6 @@ CASES = (
 
 
 class ProfileLogWriteTest(unittest.TestCase):
-    def setUp(self):
-        environment = mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': ''})
-        environment.start()
-        self.addCleanup(environment.stop)
-
     def test_returns_stored_values_without_mutating_inputs(self):
         for input_type, row_type, append, key in CASES:
             with self.subTest(table=row_type.table):
@@ -50,31 +43,11 @@ class ProfileLogWriteTest(unittest.TestCase):
                     inputs[0].added = 99
                 conn.commit.assert_not_called()
 
-    def test_trial_manifest_uses_returned_id_only(self):
-        run_id = uuid4()
-        os.environ['TDD_TRIAL_RUN_ID'] = str(run_id)
-        for input_type, row_type, append, _ in CASES:
-            with self.subTest(table=row_type.table):
-                conn, cursors = connection([[(90, timestamp(21), 7, 'name', None, '')], []])
-                stored = append(conn, [input_type(20, 7, 'name', None, '')])
-                manifest = cursors[1].executemany.call_args.args[1]
-                self.assertEqual(len(manifest), 1)
-                self.assertEqual(manifest[0][1:4], (0, run_id, row_type.table))
-                self.assertEqual(manifest[0][4].obj, {'id': stored[0].id})
-                conn.commit.assert_not_called()
-
-    def test_incomplete_returning_and_manifest_failures_propagate(self):
+    def test_incomplete_returning_propagates(self):
         for input_type, row_type, append, _ in CASES:
             with self.subTest(table=row_type.table, failure='returning'):
                 conn, _ = connection([[None]])
                 with self.assertRaisesRegex(RuntimeError, 'complete key'):
-                    append(conn, [input_type(20, 7, 'name')])
-                conn.commit.assert_not_called()
-            with self.subTest(table=row_type.table, failure='manifest'), \
-                    mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': str(uuid4())}):
-                conn, cursors = connection([[(90, timestamp(21), 7, 'name', None, None)], []])
-                cursors[1].executemany.side_effect = RuntimeError('manifest failed')
-                with self.assertRaisesRegex(RuntimeError, 'manifest failed'):
                     append(conn, [input_type(20, 7, 'name')])
                 conn.commit.assert_not_called()
 

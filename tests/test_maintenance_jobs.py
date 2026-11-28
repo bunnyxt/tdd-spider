@@ -10,7 +10,6 @@ import shlex
 import subprocess
 import tempfile
 import unittest
-from uuid import uuid4
 
 
 JOBS = Path(__file__).resolve().parents[1] / 'scripts' / 'postgresql'
@@ -36,7 +35,6 @@ class MaintenanceCommandTest(unittest.TestCase):
         client.chmod(0o700)
         self.environment = {**os.environ, 'PATH': str(self.root) + os.pathsep + os.environ['PATH'],
                             'CAPTURE': str(self.capture), 'PGSERVICE': 'maintenance-test'}
-        self.environment.pop('TDD_TRIAL_RUN_ID', None)
 
     def run_job(self, job, **environment):
         return subprocess.run(['bash', str(JOBS / 'run-maintenance.sh'), job],
@@ -44,8 +42,7 @@ class MaintenanceCommandTest(unittest.TestCase):
                               capture_output=True, text=True, check=False)
 
     def test_success_is_after_client_and_sql_resolves_outside_checkout(self):
-        run_id = str(uuid4())
-        result = self.run_job('refresh-member-pool', TDD_TRIAL_RUN_ID=run_id)
+        result = self.run_job('refresh-member-pool')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(result.stdout.index('START'), result.stdout.index('simulated SQL result'))
         self.assertLess(result.stdout.index('simulated SQL result'), result.stdout.index('SUCCESS'))
@@ -56,7 +53,6 @@ class MaintenanceCommandTest(unittest.TestCase):
         self.assertIn('--set=ON_ERROR_STOP=1', arguments['args'])
         self.assertIn('--no-password', arguments['args'])
         self.assertIn('-X', arguments['args'])
-        self.assertIn('--set=trial_run_id=' + run_id, arguments['args'])
         self.assertIn('--file=' + str(JOBS / 'refresh-member-pool.sql'), arguments['args'])
 
     def test_sql_or_connection_failure_is_nonzero_and_never_success(self):
@@ -83,10 +79,10 @@ class MaintenanceCommandTest(unittest.TestCase):
         self.assertIn('ERROR usage:', result.stderr)
         self.assertFalse(self.capture.exists())
 
-    def test_formal_run_passes_an_explicit_empty_trial_id(self):
+    def test_maintenance_needs_no_trial_configuration(self):
         result = self.run_job('ensure-partitions')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('--set=trial_run_id=', json.loads(self.capture.read_text())['args'])
+        self.assertFalse(any('trial_run_id' in arg for arg in json.loads(self.capture.read_text())['args']))
 
     def test_cron_entries_call_expected_jobs_at_approved_shanghai_times(self):
         # Parse actual command lines so a schedule pointing at the wrong job or

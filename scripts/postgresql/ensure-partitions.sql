@@ -3,7 +3,6 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL TimeZone='UTC';
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='30s';
-\ir require-active-run.sql
 SELECT * FROM public.tdd_ensure_history_partitions(
     'public.tdd_video_record'::regclass,
     date_trunc('month',current_timestamp,'UTC'),
