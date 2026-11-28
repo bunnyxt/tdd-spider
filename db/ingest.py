@@ -7,7 +7,6 @@ from typing import Any
 from psycopg import Connection, sql
 from psycopg.pq import TransactionStatus
 
-
 HistoryKey = tuple[int, datetime, int]
 AppendKey = HistoryKey | tuple[int]
 

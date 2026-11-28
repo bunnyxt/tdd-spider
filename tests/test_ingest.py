@@ -15,7 +15,6 @@ ROW = (ADDED, 7, 100, 0, 0, 0, 0, 0, 0)
 def connection(keys):
     conn = mock.MagicMock()
     conn.info.transaction_status = TransactionStatus.INTRANS
-    conn.execute.return_value.fetchone.return_value = ('read committed',)
     cursors = []
     for returned_keys in keys:
         cursor = mock.MagicMock()
