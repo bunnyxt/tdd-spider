@@ -9,7 +9,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
-from uuid import uuid4
 
 from psycopg.pq import TransactionStatus
 
@@ -21,7 +20,7 @@ from service.endpoints import get_video_view_trimmed
 from db.sprint import _insert_sprint_video_record, insert_sprint_video_record
 from task import commit_sprint_video_record, fetch_video_record_via_video_view
 from test_endpoint_get_video_view_trimmed import valid_response
-from test_ingest_manifest import connection
+from test_ingest import connection
 
 
 def sprint_stat(**values):
@@ -47,9 +46,8 @@ class SprintNullableRecordTest(unittest.TestCase):
                     conn.info, 'transaction_status', TransactionStatus.INTRANS)
                 with mock.patch.object(service, '_get', return_value=response) as request, \
                         mock.patch('task.task.get_ts_s', return_value=123), \
-                        mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': ''}), \
                         mock.patch('db.transaction.engine.connection', return_value=nullcontext(conn)), \
-                        mock.patch('db.migration.before_write', return_value={'run_id': None}), \
+                        mock.patch('db.transaction._check_transaction', return_value=None), \
                         mock.patch('db.transaction._save_failure') as save:
                     fetched = fetch_video_record_via_video_view(10, service)
                     record = commit_sprint_video_record(fetched)
@@ -75,17 +73,12 @@ class SprintNullableRecordTest(unittest.TestCase):
         stat = sprint_stat(view=None, danmaku=None, reply=None,
                            favorite=None, coin=None, share=None, like=None)
         added = datetime.fromtimestamp(123, timezone.utc)
-        conn, cursors = connection([[(31, added, 10) + (None,) * 7], []])
-        run_id = uuid4()
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': str(run_id)}):
-            record = _insert_sprint_video_record(conn, 10, 123, stat)
+        conn, cursors = connection([[(31, added, 10) + (None,) * 7]])
+        record = _insert_sprint_video_record(conn, 10, 123, stat)
         self.assertIs(type(record), TddSprintVideoRecord)
         self.assertEqual((record.id, record.added, record.aid, record.view), (31, 123, 10, None))
         conn.execute.assert_not_called()
         self.assertEqual(cursors[0].executemany.call_args.args[1], [(added, 10) + (None,) * 7])
-        manifest, = cursors[1].executemany.call_args.args[1]
-        self.assertEqual(manifest[2:4], (run_id, 'tdd_sprint_video_record'))
-        self.assertEqual(manifest[4].obj, {'id': 31})
         self.assertIsNone(stat['view'])
         self.assertFalse(hasattr(stat, 'id'))
 
@@ -93,9 +86,7 @@ class SprintNullableRecordTest(unittest.TestCase):
         stat = sprint_stat(view=-1, danmaku=1, reply=2, favorite=3, coin=4, share=5, like=6)
         added = datetime.fromtimestamp(123, timezone.utc)
         conn, cursors = connection([[(31, added, 10, -1, 1, 2, 3, 4, 5, 6)]])
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': ''}), \
-                mock.patch('db.migration.uuid4', side_effect=AssertionError('formal write needs no manifest')):
-            record = _insert_sprint_video_record(conn, 10, 123, stat)
+        record = _insert_sprint_video_record(conn, 10, 123, stat)
         self.assertEqual(cursors[0].executemany.call_args.args[1], [(added, 10, -1, 1, 2, 3, 4, 5, 6)])
         self.assertEqual(record.view, -1)
         self.assertEqual(stat['view'], -1)
@@ -106,21 +97,11 @@ class SprintNullableRecordTest(unittest.TestCase):
         # RETURNING, not mutation of the response, defines the stored snapshot.
         added = datetime.fromtimestamp(124, timezone.utc)
         conn, _ = connection([[(31, added, 10, 1000000, 1, 2, 3, 4, 5, 6)]])
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': ''}):
-            record = _insert_sprint_video_record(conn, 10, 123, stat)
+        record = _insert_sprint_video_record(conn, 10, 123, stat)
         self.assertEqual((record.id, record.added, record.view), (31, 124, 1000000))
         self.assertEqual(conn.execute.call_args_list, [mock.call(
             'UPDATE tdd_sprint_video SET status = %s WHERE aid = %s', ('finished', 10))])
         self.assertEqual(stat['view'], 999999)
-
-    def test_manifest_failure_prevents_returning_a_confirmed_sprint_record(self):
-        conn, cursors = connection([[(
-            31, datetime.fromtimestamp(123, timezone.utc), 10, 1000000, 1, 2, 3, 4, 5, 6)], []])
-        cursors[1].executemany.side_effect = RuntimeError('manifest failed')
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': str(uuid4())}), \
-                self.assertRaisesRegex(RuntimeError, 'manifest failed'):
-            _insert_sprint_video_record(conn, 10, 123, sprint_stat(view=1000000))
-        conn.commit.assert_not_called()
 
     def test_missing_returning_result_is_not_accepted(self):
         conn, _ = connection([[None]])
@@ -130,7 +111,7 @@ class SprintNullableRecordTest(unittest.TestCase):
     def test_failed_insert_keeps_converted_stat_for_manual_reconciliation(self):
         stat = sprint_stat(view=-1)
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': directory, 'TDD_TRIAL_RUN_ID': ''}), \
+                mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': directory}), \
                 mock.patch('db.transaction.engine.connection', side_effect=RuntimeError('offline')), \
                 self.assertLogs('db.transaction', level='ERROR'):
             with self.assertRaisesRegex(RuntimeError, 'offline'):

@@ -7,13 +7,12 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
-from uuid import uuid4
 
 from psycopg.pq import TransactionStatus
 
 from core import VideoRecord
 from db.write import _insert_video_record_abnormal_change
-from test_ingest_manifest import connection
+from test_ingest import connection
 from test_remaining_script_run_records import _load
 
 
@@ -30,10 +29,10 @@ class AbnormalChangeWriteTest(unittest.TestCase):
         conn.info.transaction_status = TransactionStatus.IDLE
         conn.transaction.return_value.__enter__.side_effect = lambda: setattr(
             conn.info, 'transaction_status', TransactionStatus.INTRANS)
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': '', 'TDD_FAILURE_DIR': directory}), \
+        with mock.patch.dict(os.environ, {'TDD_FAILURE_DIR': directory}), \
                 mock.patch.object(script, 'query_video_pubdate_all', return_value=[(7, 0)]), \
                 mock.patch('db.transaction.engine.connection', return_value=nullcontext(conn)), \
-                mock.patch('db.migration.before_write', return_value={'run_id': None}), \
+                mock.patch('db.transaction._check_transaction', return_value=None), \
                 mock.patch.object(runner, '_assemble_record_abnormal_change',
                                   wraps=runner._assemble_record_abnormal_change) as assemble:
             runner.process()
@@ -79,13 +78,11 @@ class AbnormalChangeWriteTest(unittest.TestCase):
     def test_direct_values_preserve_nullable_counters_without_source_record_ids(self):
         current = VideoRecord(123, 7, '1AbCdEfGhJ', 200, 11, None, 13, 14, 15, 16)
         previous = VideoRecord(122, 7, '1AbCdEfGhJ', 100, 21, 22, 23, None, 25, 26)
-        conn, cursors = connection([[(31,)], []])
-        run_id = uuid4()
-        with mock.patch.dict(os.environ, {'TDD_TRIAL_RUN_ID': str(run_id)}):
-            result = _insert_video_record_abnormal_change(
-                conn, added=124, aid=7, attr='view', speed_now=100, speed_last=10,
-                speed_now_incr_rate=10, period_range=24, speed_period=20, speed_overall=5,
-                this_record=current, last_record=previous, description='view\x00 changed')
+        conn, cursors = connection([[(31,)]])
+        result = _insert_video_record_abnormal_change(
+            conn, added=124, aid=7, attr='view', speed_now=100, speed_last=10,
+            speed_now_incr_rate=10, period_range=24, speed_period=20, speed_overall=5,
+            this_record=current, last_record=previous, description='view\x00 changed')
         self.assertIsNone(result)
         query, rows = cursors[0].executemany.call_args.args
         self.assertNotIn('bvid', query.as_string())
@@ -94,9 +91,6 @@ class AbnormalChangeWriteTest(unittest.TestCase):
             None, datetime.fromtimestamp(123, timezone.utc), 200, 11, None, 13, 14, 15, 16,
             None, datetime.fromtimestamp(122, timezone.utc), 100, 21, 22, 23, None, 25, 26,
             'view changed', None)])
-        manifest, = cursors[1].executemany.call_args.args[1]
-        self.assertEqual(manifest[2:4], (run_id, 'tdd_video_record_abnormal_change'))
-        self.assertEqual(manifest[4].obj, {'id': 31})
         self.assertFalse(hasattr(current, 'id'))
         self.assertFalse(hasattr(previous, 'id'))
 

@@ -7,7 +7,6 @@ from typing import Any
 from psycopg import Connection, sql
 from psycopg.pq import TransactionStatus
 
-from . import migration
 
 HistoryKey = tuple[int, datetime, int]
 AppendKey = HistoryKey | tuple[int]
@@ -71,6 +70,4 @@ def append_rows(conn: Connection, table: str, columns: Sequence[str],
                 results.append(tuple(row))
                 if index + 1 < len(chunk) and not cursor.nextset():
                     raise RuntimeError('An append batch has missing result sets')
-    migration.record_keys(conn, table,
-        ({field: row[returned_columns.index(field)] for field in pk} for row in results))
     return results

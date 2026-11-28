@@ -23,7 +23,6 @@ import tempfile
 
 from .basic import engine
 from .models import Row
-from . import migration
 
 logger = logging.getLogger('db.transaction')
 
@@ -45,8 +44,15 @@ def encode(value: Any) -> Any:
     return value
 
 
-def _save_failure(operation: str, payload: Mapping[str, Any], error: Exception,
-                  metadata: Mapping[str, Any]) -> Path:
+def _check_transaction(connection: Connection) -> None:
+    """Require a transaction and fresh statement snapshots for business writes."""
+    if connection.info.transaction_status != TransactionStatus.INTRANS:
+        raise RuntimeError('An explicit transaction is required for writes')
+    if connection.execute('SHOW transaction_isolation').fetchone()[0] != 'read committed':
+        raise RuntimeError('Writes require READ COMMITTED isolation')
+
+
+def _save_failure(operation: str, payload: Mapping[str, Any], error: Exception) -> Path:
     directory = Path(os.environ.get('TDD_FAILURE_DIR', 'data/failed-writes'))
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory.chmod(0o700)
@@ -56,7 +62,7 @@ def _save_failure(operation: str, payload: Mapping[str, Any], error: Exception,
     path = Path(filename)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump({**metadata, 'version': 1, 'operation': operation,
+            json.dump({'version': 1, 'operation': operation,
                        'commit_status': 'unconfirmed', 'error_type': type(error).__name__,
                        'payload': encode(payload)}, stream, ensure_ascii=False,
                       allow_nan=False, separators=(',', ':'))
@@ -77,13 +83,12 @@ def write(function: Callable[..., _Result], *args: Any,
     """
     if not callable(function):
         raise TypeError('Database work must be a callable')
-    metadata: Mapping[str, Any] = {}
     try:
         with (connection_factory or engine.connection)() as connection:
             if connection.info.transaction_status != TransactionStatus.IDLE:
                 raise RuntimeError('write requires an idle connection')
             with connection.transaction():
-                metadata = migration.before_write(connection)
+                _check_transaction(connection)
                 result = function(connection, *args, **kwargs)
         return result
     except Exception as error:
@@ -92,7 +97,7 @@ def write(function: Callable[..., _Result], *args: Any,
             signature = inspect.signature(function)
             arguments = signature.bind(None, *args, **kwargs).arguments
             arguments.pop(next(iter(signature.parameters)), None)
-            path = _save_failure(operation, arguments, error, metadata)
+            path = _save_failure(operation, arguments, error)
         except Exception:
             logger.error('Database write failed; failure input could not be saved. '
                          'operation=%s. Commit status is unconfirmed; reconcile manually '

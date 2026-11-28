@@ -15,6 +15,5 @@ printf '%s INFO START job=%s\n' "$(date -u +%FT%TZ)" "$job"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 export PGCONNECT_TIMEOUT=10
 psql -X --no-password --set=ON_ERROR_STOP=1 \
-  --set=trial_run_id="${TDD_TRIAL_RUN_ID:-}" \
   --file="$script_dir/$job.sql"
 printf '%s INFO SUCCESS job=%s elapsed_s=%s\n' "$(date -u +%FT%TZ)" "$job" "$((SECONDS-started))"

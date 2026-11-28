@@ -1,8 +1,8 @@
 # PostgreSQL collector runtime
 
-## Permanent setup
+## Setup
 
-These requirements remain after migration tooling is retired.
+
 
 Use Python 3.12 and the locked dependencies in `requirements.txt`:
 
@@ -46,37 +46,6 @@ Prepare a restricted directory for best-effort failed-write files (by default
 uncertain commits and any resubmission are manual; no automatic replay or
 resubmission command is provided. Never replay an earlier trial's failure files
 into a new baseline. See [Failed writes](#failed-writes).
-
-## Migration-only setup
-
-The following requirements are temporary, but remain mandatory in the current
-version through trials, cutover and the migration wrap-up window, including
-formal collection. Installing the SQL alone does not enable writes.
-
-1. With collectors stopped, install `db/ingest.sql` as the database owner. The
-   entire `tdd_ingest` schema (`control`, `manifest`) is migration-only. Grant
-   the collector role `USAGE` on `tdd_ingest`, `SELECT` on `tdd_ingest.control`
-   and `INSERT` on `tdd_ingest.manifest`. Do not grant collectors `INSERT`,
-   `UPDATE`, `DELETE` or `TRUNCATE` on control, or cleanup rights on manifest.
-   Remove these objects, grants and installation instructions through
-   [Retiring migration tooling](#retiring-migration-tooling).
-2. **Configure control before starting writers.** Installation leaves it empty
-   and writes fail closed. The owner or maintenance role must configure `formal`
-   with `active_run_id=NULL` and no process `TDD_TRIAL_RUN_ID`, or `trial` with
-   a non-NULL `active_run_id` and the identical process `TDD_TRIAL_RUN_ID`.
-   Follow [deployment and run control](#migration-period-deployment-and-run-control),
-   including the maintenance lock. Remove control and trial environment settings
-   through [Retiring migration tooling](#retiring-migration-tooling).
-3. `TDD_ALLOW_UNMANAGED_INGEST=1` is only for disposable, one-off test databases
-   with an installed but empty control table. It cannot bypass a missing table
-   or an existing row, including `stopped`, and is not a managed-deployment setup
-   option. Remove this compatibility flag through
-   [Retiring migration tooling](#retiring-migration-tooling).
-4. Keep `db/migration.py` and the two hooks: `transaction.write` calls
-   `before_write`; `append_rows` calls `record_keys`. They provide run control,
-   the maintenance lock and trial manifests. Remove the module and hooks through
-   [Retiring migration tooling](#retiring-migration-tooling), together with their
-   database dependencies.
 
 ## Database writes and data semantics
 
@@ -153,15 +122,14 @@ member mid now exists, keep its stored profile and continue creating the video,
 other missing members, staff and first record. This expected member conflict
 does not abort the transaction.
 
-The shared `db.transaction.write()` calls a Python function inside one guarded
+The shared `db.transaction.write()` calls a Python function inside one READ COMMITTED
 transaction; it does not dispatch operation strings or import task code.
-Database-internal helpers receive the same psycopg connection, including the
-trial manifest writer. Tasks, jobs and numbered scripts do not own database
+Database-internal helpers receive the same psycopg connection. Tasks, jobs and numbered scripts do not own database
 connections or transactions. Batch writers configure batch size and queue
 polling. A failed transaction is reported to its caller and is not automatically
 retried.
 
-The write path separates normal persistence from temporary migration controls:
+The write path has these responsibilities:
 
 | Module | Responsibility |
 | --- | --- |
@@ -169,18 +137,14 @@ The write path separates normal persistence from temporary migration controls:
 | `db/transaction.py` | One transaction, commit, best-effort failure input, error propagation. |
 | `db/profiles.py`, `db/write.py`, `db/sprint.py`, `db/hourly.py` | Named business SQL operations; no trial run parameter. |
 | `db/ingest.py` | Pipelined append batches and explicit returned keys or stored snapshots. |
-| `db/migration.py` | Temporary run control, shared maintenance lock and trial manifest. |
 
-There are two migration hooks: `before_write(connection)` at the transaction
-boundary and `record_keys(connection, table, keys)` after an append. The latter
-also covers sprint records; their returned snapshots and status updates stay
-in the same transaction. Formal appends do not build manifest keys or generate
-batch UUIDs. The guard checks READ COMMITTED once per transaction; writes do
-not reapply timeout settings already installed on the connection.
+The transaction boundary checks READ COMMITTED once per write. Business row
+locks and database triggers retain their concurrency rules. Connection-level
+timeouts are not reapplied in each transaction.
 
 ## Failed writes
 
-Successful observations write directly to PostgreSQL in one guarded business
+Successful observations write directly to PostgreSQL in one business
 transaction. There is no input file, JSON digest, receipt or automatic replay
 on the successful path. Independent observations remain independent, including
 multiple records for the same entity in the same second.
@@ -195,14 +159,9 @@ without repeating failure-file instructions. The original write error still
 propagates. Files are diagnostic inputs, not an automatically processed queue.
 They are not fsynced and do not guarantee crash recovery.
 
-During migration, a successful write gate supplies the run label for failure
-diagnostics. If connection acquisition or the gate itself fails, no business
-callback has run and that label is absent. It is never passed into business SQL.
-
 A lost connection during COMMIT may mean the data was committed even though
 the caller received an error. Reconciliation and any resubmission are manual;
-there is no resubmission command. Compare the input with the database and its
-trial manifest where applicable. Isolate failure files from earlier trial
+there is no resubmission command. Compare the input with the database. Isolate failure files from earlier trial
 rounds; never replay them into a new baseline. Do not
 blindly repeat or split a transaction whose commit outcome is unknown: there
 is no receipt-based deduplication. Repeated submissions can create additional
@@ -215,7 +174,7 @@ the daily snapshot and analysis. Before downstream processing, keep the earliest
 `added` record per `bvid`, as before; this does not remove database history.
 Write failures and queue drops are counted and reported as a failed run only
 after all downstream stages finish. Each derived-field update still uses its
-own guarded transaction, and failure of one update does not prevent the next.
+own transaction, and failure of one update does not prevent the next.
 A missing seven-day snapshot skips activity with a warning; malformed rows
 are counted and skipped while good rows remain usable. Neither case prevents
 frequency updates or fails the run. A wrong snapshot header fails activity
@@ -230,16 +189,9 @@ downstream stages finish.
 At 23:00, daily packing runs even if the hourly CSV write fails. A failed CSV
 write skips its dependent 04:00 snapshot. Packing checks command success and a
 nonempty archive; three-day-old CSVs are deleted only when their own day's
-archive exists and is nonempty. Packing and cleanup failures are counted,
+archive contains matching content for every CSV to be deleted. Packing and cleanup failures are counted,
 unarchived CSVs are kept, and independent downstream work continues. Archive names,
 the date-directory layout and the three-day retention are unchanged.
-
-Earlier versions used `data/replay/`, `TDD_REPLAY_DIR` and `python -m db.replay`.
-That replay command is no longer provided. Stop old collectors before upgrading
-and inspect any old files manually; do not automatically delete, execute or
-convert them. Rerunning `db/ingest.sql` removes the manifest's old receipt
-foreign key, but leaves any legacy receipt table and its rows untouched. The
-new collector neither reads nor writes those receipts.
 
 ## Concurrent profile updates
 
@@ -258,162 +210,24 @@ change the profile's original creation time. An ignored `-403` leaves the
 profile unchanged. Statistics retain their collection timestamps and their
 independent latest-table rules.
 
-During baseline replacement, stop collectors, drain transactions and hold the
-exclusive maintenance lock. Isolate failed inputs from the previous run for
-inspection; never replay them into the new baseline. There is no database
-ordering check that makes such a replay safe.
-
-Set `TDD_TRIAL_RUN_ID` to the active run UUID when collecting a trial run. This
-additionally records the complete primary keys of the seven immutable append
-tables in `tdd_ingest.manifest`, in the same transaction as the business rows.
-Its batch UUID and ordinal group manifest entries; they are not deduplication
-keys. Formal collection must not set a trial run ID and adds no trial manifest
-entries. Sprint daily summaries and details remain separately committed
-observations.
-
-The trial environment is fixed for each collector process. Stop and drain
-collectors before changing the active run or switching to formal mode, then
-restart with the matching configuration.
-
-## Migration-period deployment and run control
-
-This guard is temporary migration tooling. Retain the per-transaction check
-through trials, cutover and the migration wrap-up protection window, including
-formal collection during that window. Setting `mode='formal'` does not close
-the window or remove this protection. The deployment owner must explicitly
-close the window before following the retirement checklist below.
-
-The owner or a separate maintenance role configures the single row in
-`tdd_ingest.control`; collectors can only read it. `singleton` must be true,
-`deployment_id` identifies the database deployment, and the accepted modes are:
-
-| Mode | Accepted observation run ID |
-| --- | --- |
-| `stopped` | None: all writes are rejected. |
-| `trial` | Exactly `active_run_id`, which must be a non-NULL UUID. |
-| `formal` | SQL NULL only; `active_run_id` must also be NULL. |
-
-For a new installation with an empty control table, the owner can initialize
-formal mode in a single `psql` session as follows. Stop and drain collectors
-and scheduled maintenance first, supply a deployment UUID with the `psql`
-option `--set=deployment_id=YOUR_DEPLOYMENT_UUID` using the maintenance connection's normal
-authentication, and leave `TDD_TRIAL_RUN_ID` unset in collector processes:
-
-```sql
-\set ON_ERROR_STOP on
-SELECT pg_advisory_lock(141376009, 169);
-BEGIN;
-INSERT INTO tdd_ingest.control (singleton, deployment_id, mode, active_run_id)
-VALUES (true, :'deployment_id'::uuid, 'formal', NULL);
-COMMIT;
-SELECT pg_advisory_unlock(141376009, 169);
-```
-
-For a new trial, use `'trial', :'trial_run_id'::uuid` in place of `'formal', NULL`,
-supply `trial_run_id` as a `psql` variable, and start collectors with exactly that
-UUID as `TDD_TRIAL_RUN_ID`. These examples deliberately reject an existing
-control row; changing an existing deployment requires the maintenance procedure
-below, not rerunning initialization. If an error interrupts an interactive
-session, roll back and disconnect to release its session lock. Control and its
-environment settings are removed through
-[Retiring migration tooling](#retiring-migration-tooling).
-
-Each observation, append, and hourly `recent`/`activity`/`freq` write transaction
-takes transaction-level shared advisory lock
-`(141376009, 169)` before reading control or performing
-its business callback. The maintenance connection must hold the matching
-session-level exclusive advisory lock for its entire maintenance operation,
-including control changes. The control read uses a separate READ COMMITTED
-statement after acquiring the lock, so it sees a completed maintenance change
-even if it waited for the lock. The shared lock remains held through commit or
-rollback. Each hourly derived phase checks control even if fetching produced
-no candidates, so an empty upstream result cannot bypass a stopped or obsolete
-run. Activity input files are checked before opening its write transaction;
-the relevant database state is read after the transaction's gate. An old run
-cannot write after a new run is activated or after the deployment enters formal
-mode.
-
-This is an application ingest guard, not a prohibition on arbitrary direct SQL.
-Stop collector processes and scheduled starts, drain their transactions, and
-only then maintain or replace data. Releasing the maintenance lock does not
-restart collectors automatically.
-
-Installation leaves control empty and ingestion fails closed. A missing
-control table also fails normally as a database error. Only a disposable,
-one-off verification database may opt into empty-control compatibility with
-`TDD_ALLOW_UNMANAGED_INGEST=1`; this does not ignore a missing table or override
-any existing control row, including `stopped`. Do not use this compatibility
-setting for a managed trial or formal deployment.
-
-Trial manifests are retained for the migration tools to reconcile or reset a
-trial. Those tools own cleanup and the protection that prevents an accepted
-trial from being deleted after formalization. The collector does not delete
-manifests or reset data. Restore business data and trial metadata as a matching
-set, and keep obsolete failed inputs isolated from the restored baseline.
-
-The input queue between HTTP fetchers and the batch writer remains in memory.
-A process or machine failure can lose fetched results that have not committed.
-Failure files are a best-effort aid for errors the process can catch, not an
-exactly-once or lossless collection guarantee.
+Sprint daily summaries and details remain separately committed observations.
 
 ## Scheduled maintenance
 
-The independent [maintenance jobs](../scripts/postgresql/README.md) provide
-explicit `psql` entrypoints and a [cron example](../scripts/postgresql/crontab.example):
-member random-pool refresh at 05:45, video refresh at 09:45 Asia/Shanghai, plus
-future-partition precreation at an initial 02:35 slot. They use a separate
-maintenance connection, the same run control and shared migration lock, and
-log completion only after commit. Install the required database functions and
-verify the scheduler timezone and a natural run before enabling the jobs.
-Collectors do not create partitions or refresh the random pools themselves.
+Pool refresh and partition precreation remain explicit scheduled jobs. See
+[scripts/postgresql](../scripts/postgresql/README.md) for the dedicated
+maintenance connection, permissions, schedules and failure logging.
 
-## Retiring migration tooling
+## Upgrading from migration tooling
 
-The long-term collector uses named database operations, explicit transactions
-and ordinary PostgreSQL concurrency controls. It must eventually run without
-consulting `tdd_ingest.control` on every write. Migration completion includes
-removing the temporary implementation, not leaving a permanently enabled
-bypass flag or an empty control table.
-
-| Keep for normal operation | Remove after the migration wrap-up window closes |
-| --- | --- |
-| Connection pool, selected INI settings, timeout validation and transaction handling | Deployment/run control lookup, trial UUID configuration and unmanaged-test bypass |
-| Direct batch inserts and explicit generated-key returns | Trial-only manifest insertion, complete-key cleanup tables and migration-specific tests |
-| Profile snapshots, explicit field differences and row locks | Baseline reset/import tools and the migration-wide shared/exclusive advisory-lock protocol |
-| Best-effort failure diagnostics and manual reconciliation of uncertain commits | Obsolete receipt/pending replay compatibility and migration-only installers |
-| Latest/last-video triggers, random-pool refresh and partition maintenance | Maintenance jobs' `require-active-run.sql` include and trial/control bindings |
-
-Retirement is a separate reviewed change, after the operator records that the
-wrap-up window has closed. No automatic transition is tied to elapsed days or
-the `formal` flag:
-
-1. Record the accepted data baseline, backups and deployed versions. Permanently
-   revoke trial reset/import authority; remove scheduled starts and access for
-   obsolete collectors and migration tools. An old restored configuration must
-   not regain cleanup authority.
-2. Stop and drain all current writers and maintenance jobs. Delete
-   `db/migration.py` and its imports and two hooks in `db/transaction.py` and
-   `db/ingest.py`. No business function signatures need to change. Remove trial
-   environment settings and the maintenance wrapper's temporary control/lock
-   include as well. Keep normal transactions, failure diagnostics, profile row
-   locks and maintenance functions' own locks.
-3. Remove the temporary code, tests, grants and install/upgrade instructions.
-   Retire `tdd_ingest.control` and `tdd_ingest.manifest` only after no live caller
-   needs them; archive required migration evidence before deleting temporary
-   migration database objects and runtime files. Remove the migration schema
-   only after checking its remaining objects and dependencies.
-4. Verify the resulting collector against an isolated database with no control
-   or manifest tables: profile refresh, video/follower batches, hourly derived
-   writes and scheduled maintenance must succeed. Check failure propagation,
-   uncertain-commit handling and row-locked profile updates still work. Confirm no
-   active code/configuration references the retired objects or trial flags.
-5. Deploy the reviewed steady-state version, resume schedules and verify actual
-   writes and logs. If recovery uses an old backup, keep writers disabled until
-   current code and permanent cleanup revocation are reapplied; do not revive
-   obsolete trial tools from that backup.
-
-The current implementation still requires the migration guard. The checklist
-does not authorize dropping its tables while these collectors are running.
+This version no longer reads run control or writes trial manifests. Stop and
+drain old collectors and maintenance jobs before deploying it. Remove trial
+requirements from launch wrappers and revoke obsolete import/reset credentials;
+old restore or reset tools must not retain write access to the retained database.
+Only then remove the unused migration schemas and environment variables.
+Keep business tables, latest/last-video triggers, maintenance functions and
+failed-write diagnostics. Stop scheduling and drain processes for future offline
+maintenance; no migration-wide write gate remains in the collector.
 
 ## Checks
 
@@ -427,14 +241,9 @@ separate restricted INI file and select it with `TDD_CONFIG_PATH`. They append
 synthetic fixtures and never call an HTTP endpoint:
 
 ```sh
-TDD_CONFIG_PATH=/path/to/disposable.ini TDD_ALLOW_UNMANAGED_INGEST=1 TDD_PG_INTEGRATION=1 .venv/bin/python -m unittest discover -s tests -p 'test_pg_*.py'
+TDD_CONFIG_PATH=/path/to/disposable.ini TDD_PG_INTEGRATION=1 .venv/bin/python -m unittest discover -s tests -p 'test_pg_*.py'
 ```
 
-The command above explicitly selects empty-control compatibility because these
-legacy fixtures use a new trial UUID per test. Run it only against a disposable
-database with `db/ingest.sql` installed and no control row. Tests of managed
-deployments must configure control under the maintenance lock instead.
-
-`TDD_PG_EVIDENCE_FILE` can select a JSON-lines file containing the expected
-trial manifest counts for an independent observer. The collector writer does
-not need permission to read the manifest.
+Use a disposable database without migration control or manifest tables. Tests
+assert business history, latest records, profile changes and rollback behavior
+directly. They leave synthetic fixtures in that disposable database.
