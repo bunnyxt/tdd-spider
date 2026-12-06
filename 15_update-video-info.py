@@ -17,7 +17,7 @@ def update_video_info():
     start_ts_ms = get_ts_ms()
 
     with track(script_fullname) as recorder:
-        service = Service(mode='worker')
+        service = Service(mode='worker', video_tag_attempts=5)
 
         # get all aids
         all_aids: list[int] = query_all_video_aids()

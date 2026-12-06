@@ -157,12 +157,13 @@ class SummaryScriptRunRecordTest(unittest.TestCase):
         merged = _stat(120, **{'0_update': 118, 'update_exception': 2})
         service = _FakeServiceWithApiStats()
 
-        with mock.patch.object(m, 'Service', return_value=service), \
+        with mock.patch.object(m, 'Service', return_value=service) as make_service, \
              mock.patch.object(m, 'query_all_video_aids',
                                lambda: []), \
              mock.patch.object(m, 'JobPool', lambda *a, **kw: _FakePool(merged)):
             m.update_video_info()
 
+        make_service.assert_called_once_with(mode='worker', video_tag_attempts=5)
         (run_id, script_name, status, _), = self._runs()
         self.assertEqual(script_name, '15_update-video-info')
         self.assertEqual(status, 'succeeded')

@@ -72,7 +72,8 @@ class Service:
             self, headers: Optional[dict] = None, retry: int = 3, timeout: float = 5.0, colddown_factor: float = 1.0,
             mode: RequestMode = 'direct', pool_maxsize: int = 256, deadline: float = 10.0,
             min_throughput_bps: float = 80_000.0, endpoints: Optional[dict] = None,
-            stats: Optional[Union[ApiStatTracker, bool]] = None
+            stats: Optional[Union[ApiStatTracker, bool]] = None,
+            *, video_tag_attempts: Optional[int] = None
     ):
         if mode not in ('direct', 'worker'):
             logger.critical(f'Invalid request mode: {mode}.')
@@ -91,6 +92,7 @@ class Service:
         # set default config
         self._headers = headers if headers is not None else {}
         self._retry = retry
+        self._video_tag_attempts = video_tag_attempts
         self._timeout = timeout
         self._colddown_factor = colddown_factor
         self._mode = mode
@@ -356,6 +358,8 @@ class Service:
             retry: Optional[int] = None, timeout: Optional[float] = None,
             colddown_factor: Optional[float] = None
     ) -> VideoTags:
+        if retry is None:
+            retry = self._video_tag_attempts
         return get_video_tags.get(
             self._get, params=params, headers=headers, retry=retry,
             timeout=timeout, colddown_factor=colddown_factor)
