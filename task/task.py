@@ -185,4 +185,4 @@ def commit_member_follower_records_batch(records: Sequence[MemberFollowerRecord]
 
 
 def _get_video_tags_str(aid: int, service: Service) -> str:
-    return ''.join(tag.tag_name + ';' for tag in service.get_video_tags({'aid':aid}).tags)
+    return ''.join(tag.tag_name + ';' for tag in service.get_video_tags({'aid': aid}, retry=5).tags)

@@ -259,6 +259,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         self.service.get_video_tags.side_effect = error
         with self.assertRaises(ServiceError) as caught:
             add_video(self.video_view.aid,self.service)
+        self.service.get_video_tags.assert_called_once_with({'aid': self.video_view.aid}, retry=5)
         self.assertIs(caught.exception,error)
         self.assertIsNone(_query_video(self.conn,self.video_view.aid))
         self.assertEqual(_query_staff(self.conn,self.video_view.aid),[])
@@ -281,6 +282,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         self.service.get_video_tags.side_effect = ServiceError()
         with self.assertLogs('task',level='WARNING'):
             logs = update_video(self.video_view.aid,self.service)
+        self.service.get_video_tags.assert_called_once_with({'aid': self.video_view.aid}, retry=5)
         current = _query_video(self.conn,self.video_view.aid)
         self.assertEqual((current.tags,current.title),('stored tags;',self.video_view.title))
         self.assertEqual({log.attr:(log.oldval,log.newval) for log in logs},
