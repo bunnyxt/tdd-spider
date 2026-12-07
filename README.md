@@ -46,20 +46,11 @@ migration control tables, trial manifests or a trial UUID.
 
 ## Daily 51 log archives
 
-Schedule `python pack_log_51_daily.py` separately after midnight in
-`Asia/Shanghai` on the collector host. Use the same account and local log
-directory as the hourly writer. Replace the old shell schedule before running
-this job. Never run both. Capture stdout and stderr. For a single completed
-day, pass `YYYYMMDD`. The default log directory is `log/` next to the script.
-
-The job picks up missed days and keeps the existing layout
-`log/51_log_pack_YYYYMMDD.tar.gz` → `51_log_pack_YYYYMMDD/51_YYYYMMDDHH00_*.log`.
-It warns about missing INFO or WARNING hours. An active writer, conflicting
-archive or failed verification leaves the remaining logs in place and causes
-a nonzero exit. Retry after the writer exits or the conflict is resolved.
-Keep the daily pack until the job has reverified it and removed its loose
-logs at least 72 hours after publication. Leave the shared `.51-log.lock` file
-in place. The filesystem must support POSIX record locks and hard links.
+Deploy the hourly writer lock first and disable the shell job. A day later,
+schedule `python pack_log_51_daily.py` after midnight in `Asia/Shanghai`.
+It backfills completed days or accepts one `YYYYMMDD`. The job verifies each
+pack before publishing it and immediately removes the archived logs. A busy
+day or an existing pack alongside loose logs causes a nonzero exit.
 
 ## Run records
 
