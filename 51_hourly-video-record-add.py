@@ -967,6 +967,10 @@ if __name__ == '__main__':
     # --debug: also write a {prefix}_DEBUG.log with everything (per-aid TIMING,
     # per-request REQUEST, SYSSTAT samples) for offline bottleneck analysis
     debug = '--debug' in sys.argv
+    # Keep the shared lock through the last handler flush at process shutdown.
+    from daily_log_lock import lock_day
+    from util.logging_init import LOG_DIR
+    _log_day_lock = lock_day(LOG_DIR, time_task_simple[:8], writer=True)
     logging_init(file_prefix=f'{script_id}_{time_task_simple}', debug=debug)
     if debug:
         logger.info('Debug logging enabled, writing to '
