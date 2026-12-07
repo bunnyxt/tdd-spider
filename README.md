@@ -44,6 +44,14 @@ See [runtime upgrade notes](docs/postgresql.md#upgrading-from-migration-tooling)
 before removing an old trial configuration. Normal operation no longer requires
 migration control tables, trial manifests or a trial UUID.
 
+## Daily 51 log archives
+
+Deploy the hourly writer lock first and disable the shell job. A day later,
+schedule `python pack_log_51_daily.py` after midnight in `Asia/Shanghai`.
+It backfills completed days or accepts one `YYYYMMDD`. The job verifies each
+pack before publishing it and immediately removes the archived logs. A busy
+day or an existing pack alongside loose logs causes a nonzero exit.
+
 ## Run records
 
 Some scripts persist one structured row per run into a SQLite store

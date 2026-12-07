@@ -66,6 +66,13 @@ ps -o pid,comm,args --no-headers -p <pid>
 
 需要让长任务在 SSH 断开后继续运行时，请遵循目标环境的运维流程，并明确保存输出、核实真实 Python PID 和安排停止/恢复步骤；不要依赖模糊的进程名匹配。
 
+## 51 每日日志归档
+
+先部署 51 写入锁并停用旧 shell 调度。一天后，启用北京时间零点后的独立 cron，
+运行 `python pack_log_51_daily.py` 补打所有已结束日期，也可传 `YYYYMMDD` 指定单日。
+逐文件校验通过后发布日包并立即删除原件。日期锁被占用或已有日包与散日志并存时，
+跳过该日并返回非零退出码。
+
 ## 查看运行记录
 
 部分脚本会把每次运行写入一条结构化记录（`runrecord/`，SQLite 存于 `data/run-records.sqlite3`）。除命令行查询 `python -m runrecord`（含 `overview` / `trend` 子命令）外，还提供一个**只读** Web 页面用于日常巡检：
