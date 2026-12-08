@@ -68,8 +68,9 @@ ps -o pid,comm,args --no-headers -p <pid>
 
 ## 51 每日日志归档
 
-先部署 51 写入锁并停用旧 shell 调度。一天后，启用北京时间零点后的独立 cron，
-运行 `python pack_log_51_daily.py` 补打所有已结束日期，也可传 `YYYYMMDD` 指定单日。
+在北京时间零点后通过独立 cron 运行 `python pack_log_51_daily.py`，补打所有已结束日期，
+也可传 `YYYYMMDD` 指定单日。从旧版升级时，先停用原 shell 调度并部署 51 写入锁，
+一天后再启用 Python 归档。
 逐文件校验通过后发布日包并立即删除原件。日期锁被占用或已有日包与散日志并存时，
 跳过该日并返回非零退出码。
 
