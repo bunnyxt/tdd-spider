@@ -46,8 +46,9 @@ migration control tables, trial manifests or a trial UUID.
 
 ## Daily 51 log archives
 
-Deploy the hourly writer lock first and disable the shell job. A day later,
-schedule `python pack_log_51_daily.py` after midnight in `Asia/Shanghai`.
+Schedule `python pack_log_51_daily.py` independently after midnight in `Asia/Shanghai`.
+When upgrading from the shell job, disable its cron entry and deploy the
+hourly writer lock a day before enabling the Python job.
 It backfills completed days or accepts one `YYYYMMDD`. The job verifies each
 pack before publishing it and immediately removes the archived logs. A busy
 day or an existing pack alongside loose logs causes a nonzero exit.

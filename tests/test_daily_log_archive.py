@@ -1,6 +1,5 @@
-"""The daily job preserves the shell layout and only deletes verified logs."""
+"""The daily job preserves the archive layout and only deletes verified logs."""
 from datetime import datetime
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -32,6 +31,8 @@ class DailyLogsTest(unittest.TestCase):
 
     def contents(self):
         with tarfile.open(self.target) as archive:
+            self.assertEqual(len(archive.getnames()), len(set(archive.getnames())))
+            self.assertTrue(all(m.isdir() or m.isfile() for m in archive))
             return {m.name: None if m.isdir() else archive.extractfile(m).read() for m in archive}
 
     def test_normal_day(self):
@@ -76,16 +77,14 @@ class DailyLogsTest(unittest.TestCase):
         self.assertTrue(self.target.exists() and current.exists())
         self.assertTrue((self.logs / '51_log_pack_20231231.tar.gz').exists())
 
-    def test_same_paths_and_contents_as_shell(self):
+    def test_archive_preserves_debug_bytes_and_empty_warnings(self):
         (self.logs / f'51_{DAY}0400_DEBUG.log').write_bytes(b'\x00\xff')
-        originals = {p: p.read_bytes() for p in self.logs.iterdir()}
-        shell = Path(pack.__file__).with_suffix('.sh')
-        subprocess.run(['bash', shell, DAY], cwd=self.root, check=True, capture_output=True,
-                       env=dict(os.environ, COPYFILE_DISABLE='1'))
-        expected = self.contents()
-        self.target.unlink()
-        for path, data in originals.items():
-            path.write_bytes(data)
+        (self.logs / f'51_{DAY}2300_WARNING.log').touch()
         result = self.job(DAY)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.contents(), expected)
+        self.assertEqual(self.contents(), {
+            PREFIX: None,
+            f'{PREFIX}/51_{DAY}0400_DEBUG.log': b'\x00\xff',
+            f'{PREFIX}/51_{DAY}2300_INFO.log': b'last hour\n',
+            f'{PREFIX}/51_{DAY}2300_WARNING.log': b'',
+        })
