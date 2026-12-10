@@ -8,10 +8,12 @@ STAT_FIELDS = ('view', 'danmaku', 'reply', 'favorite', 'coin', 'share', 'like')
 def aggregate_member_stats(rows, members, added, logger):
     """Keep staff attribution; members with a previous latest get a zero row.
 
-    rows: aid, owner_mid, seven statistics, staff_mid, code, state, record_id.
+    rows: aid, owner_mid, seven statistics, staff_mid, code, state, record_id
+    and an optional trailing tracked flag (missing means tracked).
     members: mid -> previous latest record id. Missing profiles do not discard
     attributable statistics. Eligibility matches acquisition's code=0 AND
-    state=0; NULL state is explicitly excluded, with a warning.
+    state=0 AND tracked; NULL state is explicitly excluded, with a warning.
+    A member whose videos are all excluded keeps a zero snapshot.
     """
     def zero(mid):
         return dict(added=added, mid=mid, video_count=0,
@@ -48,6 +50,9 @@ def aggregate_member_stats(rows, members, added, logger):
             continue
         if state != 0:
             note('excluded_state', (aid, mid, state))
+            continue
+        if len(row) > 13 and row[13] is not True:
+            counts['excluded_untracked'] += 1
             continue
         if record_id is None:
             raise ValueError(f'Missing latest video record: aid={aid}, mid={mid}')

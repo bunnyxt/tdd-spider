@@ -44,7 +44,50 @@ class CandidateRotationTest(unittest.TestCase):
         rows = [(7, 0, 0, 2000000000), (8, -404, 0, 1), (9, 0, -4, 1),
                 (2**32, 62002, -4, 1)]
         connection.executemany('INSERT INTO tdd_video VALUES (?, ?, ?, ?)', rows)
-        with mock.patch.object(queries.engine, 'connection', return_value=connection):
+        with mock.patch.object(queries.engine, 'connection', return_value=connection), \
+             mock.patch.object(queries, 'tracking_column_present', return_value=False):
             aids = queries.query_all_video_aids()
         self.assertEqual(aids, [row[0] for row in rows])
         self.assertTrue(all(isinstance(aid, int) for aid in aids))
+
+    def test_metadata_candidates_skip_untracked_videos_in_scan_order(self):
+        connection = sqlite3.connect(':memory:')
+        self.addCleanup(connection.close)
+        connection.execute('CREATE TABLE tdd_video (aid BIGINT, code INTEGER, state INTEGER, tracked BOOLEAN)')
+        connection.executemany('INSERT INTO tdd_video VALUES (?, ?, ?, ?)',
+                               [(9, 0, 0, 1), (3, -404, 0, 1), (5, 0, 0, 0), (1, 0, 0, 1)])
+        with mock.patch.object(queries.engine, 'connection', return_value=connection), \
+             mock.patch.object(queries, 'tracking_column_present', return_value=True):
+            self.assertEqual(queries.query_all_video_aids(), [9, 3, 1])
+
+    def test_member_candidates_skip_members_without_tracked_videos(self):
+        connection = sqlite3.connect(':memory:')
+        self.addCleanup(connection.close)
+        connection.executescript(
+            'CREATE TABLE tdd_member (mid BIGINT);'
+            'CREATE TABLE tdd_video (aid BIGINT, mid BIGINT, tracked BOOLEAN);'
+            'CREATE TABLE tdd_video_staff (aid BIGINT, mid BIGINT);'
+            # 1: owner, untracked only -> skipped; 2: owner of a tracked video;
+            # 3: staff of a tracked video, owner of an untracked one; 4: staff of
+            # an untracked video only -> skipped; 5: no video at all -> kept.
+            'INSERT INTO tdd_member VALUES (5), (4), (3), (2), (1);'
+            'INSERT INTO tdd_video VALUES (10, 1, 0), (20, 2, 1), (30, 3, 0), (40, 2, 0);'
+            'INSERT INTO tdd_video_staff VALUES (20, 3), (40, 4);')
+        connection.create_aggregate('bool_or', 1, _BoolOr)
+        with mock.patch.object(queries.engine, 'connection', return_value=connection), \
+             mock.patch.object(queries, 'tracking_column_present', return_value=True):
+            self.assertEqual(queries.query_all_member_mids(), [5, 3, 2])
+        with mock.patch.object(queries.engine, 'connection', return_value=connection), \
+             mock.patch.object(queries, 'tracking_column_present', return_value=False):
+            self.assertEqual(queries.query_all_member_mids(), [5, 4, 3, 2, 1])
+
+
+class _BoolOr:
+    def __init__(self):
+        self.value = False
+
+    def step(self, value):
+        self.value = self.value or bool(value)
+
+    def finalize(self):
+        return self.value
