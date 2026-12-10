@@ -70,3 +70,15 @@ class HourlyClassificationTest(unittest.TestCase):
         self.conn.execute('TRUNCATE touched')
         _update_video_freq(self.conn)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM touched').fetchone()[0], 0)
+
+    def test_untracked_videos_always_get_freq_zero(self):
+        self.conn.execute('ALTER TABLE pg_temp.tdd_video ADD COLUMN tracked boolean NOT NULL DEFAULT true')
+        rows = [(1, 2, 0, True), (2, 2, 2, False), (3, 1, 1, False), (4, 0, 0, False), (5, 1, 0, True)]
+        for aid, activity, freq, tracked in rows:
+            self.conn.execute('INSERT INTO tdd_video VALUES (%s,%s,0,%s,%s,%s)',
+                              (aid, timestamp(1800000000), activity, freq, tracked))
+        _update_video_freq(self.conn)
+        self.assertEqual(self.conn.execute('SELECT aid,freq FROM tdd_video ORDER BY aid').fetchall(),
+                         [(1, 2), (2, 0), (3, 0), (4, 0), (5, 1)])
+        self.assertEqual(sorted(r[0] for r in self.conn.execute('SELECT aid FROM touched').fetchall()),
+                         [1, 2, 3, 5])

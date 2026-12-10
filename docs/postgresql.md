@@ -212,6 +212,46 @@ independent latest-table rules.
 
 Sprint daily summaries and details remain separately committed observations.
 
+## Video tracking
+
+`tdd_video.tracked` (boolean, default `true`) decides whether a video is still
+collected. Install the column, the track-message queue and the updated
+last-video and random-pool functions outside this repository before relying on
+them; every existing video stays tracked, so installing them changes nothing.
+
+| Entry point | Untracked videos |
+| --- | --- |
+| `51_` full scan and hourly/4-hourly runs | Not selected. `freq` is always 0; `activity` is reset to 0 when tracking stops and is not rewritten afterwards. |
+| `15_` metadata refresh | Skipped. |
+| `16_` / `17_` member refresh | Members whose every video (as owner or staff) is untracked are skipped. Members without any video are still refreshed. |
+| `18_` member totals | Excluded. A member left without tracked videos gets an all-zero snapshot, as before for unavailable videos. |
+| `member.last_video_aid`, random video pool | Database functions consider tracked videos only. |
+| `41_`, `62_` | An existing video, tracked or not, is skipped as already present. |
+| `42_`, `71_`, `72_` | Unchanged. |
+
+`43_consume-video-track-message.py` runs every 10 minutes. It reads
+`tdd_video_track_message` in id order from its position in
+`tdd_video_track_cursor` and writes nothing back to the queue:
+
+- `untrack`: an existing video stops being tracked; an unknown aid is skipped.
+- `include`: an existing video is tracked again; a new aid is created like
+  `41_` does. A video the API reports unavailable is skipped. A transient
+  failure stops the run on that message; after three runs it is skipped with an
+  error.
+
+Each committed step flips at most 200 videos and moves the cursor in the same
+transaction (the last-video triggers hold one advisory lock per affected aid
+and member until commit). Every flip is recorded in `tdd_video_log` with
+`attr = 'tracked'`. A run fails, and so shows in the run records, when it gives
+up a message or when the oldest unconsumed message is more than an hour old.
+Overlapping runs exit immediately.
+
+Collection never stops because tracking is unavailable. When `tracked` is
+missing, every reader logs an error and uses its previous, untracked query.
+When more than half of the full-scan candidates are untracked, the full scan
+logs an error and collects all of them; adjust
+`db.queries.FULL_SCAN_MAX_UNTRACKED_RATIO` deliberately if that is expected.
+
 ## Scheduled maintenance
 
 Pool refresh and partition precreation remain explicit scheduled jobs. See

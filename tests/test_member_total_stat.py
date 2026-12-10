@@ -34,6 +34,23 @@ class MemberTotalStatTest(unittest.TestCase):
             self.assertTrue(all(result[mid][f] == 0 for f in STAT_FIELDS))
         self.assertEqual(result[14]['video_count'], 1)
 
+    def test_untracked_videos_are_excluded_and_leave_a_zero_total(self):
+        rows = [row(aid=1, mid=10) + (True,), row(aid=2, mid=10, stats=(100,) * 7) + (False,),
+                row(aid=3, mid=11) + (False,),
+                # staff attribution follows the same rule
+                row(aid=4, mid=12, staff=13) + (False,), row(aid=4, mid=12, staff=14) + (True,)]
+        result = self.calculate(rows, {10: 1, 11: 2, 99: 3})
+        self.assertEqual((result[10]['video_count'], result[10]['view']), (1, 10))
+        self.assertEqual(result[11], dict(added=123, mid=11, video_count=0, **dict.fromkeys(STAT_FIELDS, 0)))
+        self.assertEqual(result[13]['video_count'], 0)
+        self.assertEqual(result[14]['video_count'], 1)
+        self.assertEqual(result[99]['video_count'], 0)
+
+    def test_all_tracked_matches_rows_without_flag(self):
+        rows = [row(aid=1, mid=10), row(aid=2, mid=11, staff=12), row(aid=3, mid=13, code=-404)]
+        self.assertEqual(self.calculate([r + (True,) for r in rows], {10: 1}),
+                         self.calculate(rows, {10: 1}))
+
     def test_staff_full_attribution_missing_profile_and_large_mid(self):
         mids = (2147483647, 2147483648, 9000000000000)
         result = self.calculate([row(staff=mid) for mid in mids])

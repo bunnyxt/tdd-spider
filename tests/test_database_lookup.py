@@ -22,7 +22,11 @@ class DatabaseLookupTest(unittest.TestCase):
         video = queries.query_video_via_aid(7)
         self.assertIsInstance(video, TddVideo)
         self.assertEqual((video.aid, video.title, video.added), (7, 'stored', 1767225600))
-        self.cursor.execute.assert_called_once_with('SELECT * FROM tdd_video WHERE aid = %s', (7,))
+        [(statement, params)] = [call.args for call in self.cursor.execute.call_args_list]
+        self.assertEqual(params, (7,))
+        self.assertTrue(statement.startswith('SELECT "id","added","aid",'))
+        self.assertTrue(statement.endswith(' FROM tdd_video WHERE aid = %s'))
+        self.assertNotIn('*', statement)  # a new column such as tracked must not break TddVideo
         self.borrow.return_value.__exit__.assert_called_once()
         self.cursor.fetchone.return_value = None
         self.assertIsNone(queries.query_video_via_aid(7))
