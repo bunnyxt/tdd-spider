@@ -242,7 +242,7 @@ class PostgresApplicationTest(unittest.TestCase):
         self.assertNotEqual(first[0][2],independent[0][2])
         self.assertEqual(read_value('SELECT id FROM tdd_video_record_latest WHERE aid=%s',(self.aid,)),independent[0][2])
         rows = read_rows('SELECT v.aid,v.mid AS owner_mid,r.view,r.danmaku,r.reply,r.favorite,r.coin,r.share,r.like,'
-                                    's.mid AS staff_mid,v.code,v.state,r.id FROM tdd_video v '
+                                    's.mid AS staff_mid,v.code,v.state,r.id,v.tracked FROM tdd_video v '
                                     'JOIN tdd_video_record_latest r ON v.aid=r.aid '
                                     'LEFT JOIN tdd_video_staff s ON v.aid=s.aid WHERE v.aid=ANY(%s)',([self.aid,self.aid+1],))
         totals = aggregate_member_stats([tuple(r.values()) for r in rows],{},ADDED,LOG)
@@ -252,7 +252,7 @@ class PostgresApplicationTest(unittest.TestCase):
         with engine.connection() as conn, conn.transaction():
             conn.execute('UPDATE tdd_video SET state=%s WHERE aid=ANY(%s)',(-4,[self.aid,self.aid+1]))
         rows = read_rows('SELECT v.aid,v.mid AS owner_mid,r.view,r.danmaku,r.reply,r.favorite,r.coin,r.share,r.like,'
-                                    's.mid AS staff_mid,v.code,v.state,r.id FROM tdd_video v '
+                                    's.mid AS staff_mid,v.code,v.state,r.id,v.tracked FROM tdd_video v '
                                     'JOIN tdd_video_record_latest r ON v.aid=r.aid '
                                     'LEFT JOIN tdd_video_staff s ON v.aid=s.aid WHERE v.aid=ANY(%s)',([self.aid,self.aid+1],))
         zeros = aggregate_member_stats([tuple(r.values()) for r in rows],{self.mid:1},ADDED,LOG)

@@ -6,7 +6,6 @@ from psycopg.rows import dict_row
 
 from .basic import engine
 from .models import TddVideo, TddMember
-from .tracking import tracking_column_present
 from .values import epoch, timestamp
 
 logger = logging.getLogger('db')
@@ -38,8 +37,6 @@ def query_all_video_aids() -> list[int]:
     # but skips untracked ones. Preserve the existing candidate enumeration
     # (filter in Python, keep the scan order); no implicit regrouping.
     with engine.connection() as conn:
-        if not tracking_column_present(conn):
-            return [row[0] for row in conn.execute('SELECT aid FROM tdd_video').fetchall()]
         return [aid for aid, tracked in conn.execute('SELECT aid, tracked FROM tdd_video').fetchall()
                 if tracked]
 
@@ -52,8 +49,6 @@ def query_all_member_mids() -> list[int]:
     """
     with engine.connection() as conn:
         mids = [row[0] for row in conn.execute('SELECT mid FROM tdd_member').fetchall()]
-        if not tracking_column_present(conn):
-            return mids
         skipped = {row[0] for row in conn.execute(
             'SELECT p.mid FROM ('
             'SELECT v.mid, v.tracked FROM tdd_video v WHERE v.mid IS NOT NULL '
@@ -76,9 +71,6 @@ def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None,
         params.append(30)
     where = ' AND '.join(conditions)
     with engine.connection() as conn:
-        if not tracking_column_present(conn):
-            return [row[0] for row in conn.execute(
-                'SELECT aid FROM tdd_video WHERE ' + where, tuple(params)).fetchall()]
         rows = conn.execute('SELECT aid, tracked FROM tdd_video WHERE ' + where, tuple(params)).fetchall()
     selected = [aid for aid, tracked in rows if tracked]
     untracked = len(rows) - len(selected)
@@ -120,11 +112,10 @@ def query_member_total_stat_inputs() -> tuple[dict[int, int | None], list[tuple[
         # Include previous aggregate entities whose profile has never arrived.
         members.update(conn.execute(
             'SELECT mid, id FROM tdd_member_total_stat_record_latest WHERE mid > 0').fetchall())
-        tracked = 'v.tracked' if tracking_column_present(conn) else 'true'
         rows = conn.execute(
             'SELECT v.aid, v.mid AS v_mid, '
             'r.view, r.danmaku, r.reply, r.favorite, r.coin, r.share, r.like, '
-            f's.mid AS s_mid, v.code, v.state, r.id, {tracked} AS tracked '
+            's.mid AS s_mid, v.code, v.state, r.id, v.tracked '
             'FROM tdd_video v '
             'LEFT JOIN tdd_video_record_latest r ON v.aid = r.aid '
             'LEFT JOIN tdd_video_staff s ON v.aid = s.aid '

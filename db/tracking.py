@@ -4,14 +4,9 @@
 tracked by default. An external ingestion service appends `include` / `untrack`
 messages to `tdd_video_track_message`; only the spider reads them, remembers its
 position in `tdd_video_track_cursor` and flips the flag. Nothing is written back.
-
-Collection must not stop because tracking is unavailable. Readers call
-`tracking_column_present()` first and fall back to their previous, untracked
-queries when the column is missing, logging an error.
 """
 from __future__ import annotations
 
-import logging
 from collections.abc import Collection, Iterable
 from typing import NamedTuple
 
@@ -21,21 +16,7 @@ from .basic import engine
 from .transaction import write
 from .values import timestamp
 
-logger = logging.getLogger('db')
-
 TRACKED_ATTR = 'tracked'
-# Resolve tdd_video through the search path, exactly like the queries that follow.
-_COLUMN_SQL = ("SELECT EXISTS (SELECT 1 FROM pg_attribute "
-               "WHERE attrelid = 'tdd_video'::regclass "
-               "AND attname = 'tracked' AND NOT attisdropped)")
-
-
-def tracking_column_present(conn: Connection) -> bool:
-    row = conn.execute(_COLUMN_SQL).fetchone()
-    present = bool(row and row[0] is True)
-    if not present:
-        logger.error('tdd_video.tracked is missing; treating every video as tracked.')
-    return present
 
 
 class TrackMessage(NamedTuple):

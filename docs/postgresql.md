@@ -215,9 +215,11 @@ Sprint daily summaries and details remain separately committed observations.
 ## Video tracking
 
 `tdd_video.tracked` (boolean, default `true`) decides whether a video is still
-collected. Install the column, the track-message queue and the updated
-last-video and random-pool functions outside this repository before relying on
-them; every existing video stays tracked, so installing them changes nothing.
+collected. The column, the track-message queue and the updated last-video and
+random-pool functions are installed outside this repository and are required:
+apply them before deploying this code, and when rolling back, deploy the
+previous code before removing them. Every existing video stays tracked, so
+installing them changes nothing.
 
 | Entry point | Untracked videos |
 | --- | --- |
@@ -246,8 +248,6 @@ and member until commit). Every flip is recorded in `tdd_video_log` with
 up a message or when the oldest unconsumed message is more than an hour old.
 Overlapping runs exit immediately.
 
-Collection never stops because tracking is unavailable. When `tracked` is
-missing, every reader logs an error and uses its previous, untracked query.
 When more than half of the full-scan candidates are untracked, the full scan
 logs an error and collects all of them; adjust
 `db.queries.FULL_SCAN_MAX_UNTRACKED_RATIO` deliberately if that is expected.

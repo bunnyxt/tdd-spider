@@ -1,10 +1,9 @@
 """Tracking flag: candidate selection, derived fields and the track-message consumer."""
-import logging
 import unittest
 from contextlib import nullcontext
 from unittest import mock
 
-from db import hourly, queries, tracking
+from db import hourly, queries
 from db.tracking import FlagChanges, TrackCursor, TrackMessage
 from runrecord._sqlite import sqlite3
 from service import CodeError, ResponseError
@@ -184,13 +183,11 @@ class ConsumerTest(unittest.TestCase):
 
 
 class FakeConnection:
-    def __init__(self, column_present, rows=()):
-        self.column_present, self.rows, self.statements = column_present, list(rows), []
+    def __init__(self, rows=()):
+        self.rows, self.statements = list(rows), []
 
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
-        if sql == tracking._COLUMN_SQL:
-            return mock.Mock(fetchone=mock.Mock(return_value=(self.column_present,)))
         return mock.Mock(fetchall=mock.Mock(return_value=self.rows), fetchone=mock.Mock(return_value=None))
 
 
@@ -200,74 +197,51 @@ def use(connection):
 
 class SelectionTest(unittest.TestCase):
     def test_full_scan_skips_untracked(self):
-        conn = FakeConnection(True, [(1, True), (2, False), (3, True)])
+        conn = FakeConnection([(1, True), (2, False), (3, True)])
         with use(conn), self.assertLogs('db', level='INFO') as logs:
             self.assertEqual(queries.query_all_update_video_aids(), [1, 3])
         self.assertIn('Skip 1 untracked of 3', logs.output[0])
         self.assertIn('code = 0 AND state = 0', conn.statements[-1][0])
 
     def test_frequency_selection_skips_untracked(self):
-        conn = FakeConnection(True, [(1, False), (2, True)])
+        conn = FakeConnection([(1, False), (2, True)])
         with use(conn):
             self.assertEqual(queries.query_freq_update_video_aids(2), [2])
         self.assertEqual(conn.statements[-1][1], (2,))
 
-    def test_missing_column_falls_back_to_every_candidate_with_an_error(self):
-        conn = FakeConnection(False, [(1,), (2,)])
-        with use(conn), self.assertLogs('db', level='ERROR') as logs:
-            self.assertEqual(queries.query_all_update_video_aids(), [1, 2])
-        self.assertIn('tracked is missing', logs.output[0])
-        self.assertNotIn('tracked', conn.statements[-1][0])
-
     def test_mass_untrack_beyond_the_limit_collects_everything(self):
         rows = [(aid, aid > 6) for aid in range(1, 11)]  # 6 of 10 untracked
-        conn = FakeConnection(True, rows)
+        conn = FakeConnection(rows)
         with use(conn), self.assertLogs('db', level='ERROR') as logs:
             self.assertEqual(queries.query_all_update_video_aids(), list(range(1, 11)))
         self.assertIn('Untracked share too high: 6 of 10', logs.output[0])
 
     def test_limit_is_inclusive_and_frequency_runs_are_not_guarded(self):
         rows = [(aid, aid > 5) for aid in range(1, 11)]  # exactly 50 %
-        with use(FakeConnection(True, rows)):
+        with use(FakeConnection(rows)):
             self.assertEqual(queries.query_all_update_video_aids(), list(range(6, 11)))
-        with use(FakeConnection(True, [(1, False), (2, False), (3, True)])):
+        with use(FakeConnection([(1, False), (2, False), (3, True)])):
             self.assertEqual(queries.query_freq_update_video_aids(1), [3])
 
-    def test_all_tracked_matches_the_previous_selection(self):
+    def test_all_tracked_keeps_every_candidate_in_order(self):
         rows = [(aid, True) for aid in (5, 3, 9)]
-        with use(FakeConnection(True, rows)):
-            tracked = queries.query_all_update_video_aids()
-        with use(FakeConnection(False, [(aid,) for aid, _ in rows])), self.assertLogs('db', level='ERROR'):
-            legacy = queries.query_all_update_video_aids()
-        self.assertEqual(tracked, legacy)
-
-    def test_member_total_inputs_read_the_flag_or_assume_tracked(self):
-        for present, expression in ((True, 'v.tracked AS tracked'), (False, 'true AS tracked')):
-            conn = FakeConnection(present)
-            with use(conn), self.assertLogs('db', level='DEBUG') if not present else nullcontext():
-                queries.query_member_total_stat_inputs()
-            self.assertIn(expression, conn.statements[-1][0])
+        with use(FakeConnection(rows)):
+            self.assertEqual(queries.query_all_update_video_aids(), [5, 3, 9])
 
 
 class DerivedFieldTest(unittest.TestCase):
-    def run_write(self, function, *args, present=True):
-        conn = FakeConnection(present)
-        logger = logging.getLogger('db')
-        with mock.patch.object(logger, 'error'):
-            function(conn, *args)
+    def run_write(self, function, *args):
+        conn = FakeConnection()
+        function(conn, *args)
         return [sql for sql, _ in conn.statements if sql.startswith('update')]
 
     def test_freq_of_untracked_videos_is_zero(self):
         [sql] = self.run_write(hourly._update_video_freq)
         self.assertIn('CASE WHEN NOT tracked THEN 0 WHEN activity = 2', sql)
-        [legacy] = self.run_write(hourly._update_video_freq, present=False)
-        self.assertNotIn('tracked', legacy)
 
     def test_activity_is_only_written_for_tracked_videos(self):
         statements = self.run_write(hourly._update_video_activity, {2: [1, 2]})
         self.assertEqual(statements, ['update tdd_video set activity = %s where aid = ANY(%s) AND tracked'])
-        legacy = self.run_write(hourly._update_video_activity, {2: [1, 2]}, present=False)
-        self.assertEqual(legacy, ['update tdd_video set activity = %s where aid = ANY(%s)'])
 
 
 class ExistingEntryPointTest(unittest.TestCase):
@@ -337,8 +311,7 @@ class SqliteSelectionTest(unittest.TestCase):
             'INSERT INTO tdd_member VALUES (10);'
             'INSERT INTO tdd_video VALUES (1, 10, 0, 0, 1), (2, 10, 0, 0, 0);'
             'INSERT INTO tdd_video_record_latest VALUES (1,1,1,1,1,1,1,1,11), (2,2,2,2,2,2,2,2,12);')
-        with mock.patch.object(queries.engine, 'connection', return_value=connection), \
-             mock.patch.object(queries, 'tracking_column_present', return_value=True):
+        with mock.patch.object(queries.engine, 'connection', return_value=connection):
             _, rows = queries.query_member_total_stat_inputs()
         self.assertEqual(sorted((row[0], bool(row[13])) for row in rows), [(1, True), (2, False)])
 

@@ -51,7 +51,7 @@ def aggregate_member_stats(rows, members, added, logger):
         if state != 0:
             note('excluded_state', (aid, mid, state))
             continue
-        if len(row) > 13 and row[13] is not True:
+        if not row[13]:
             counts['excluded_untracked'] += 1
             continue
         if record_id is None:

@@ -18,7 +18,8 @@ class HourlyClassificationTest(unittest.TestCase):
         self.addCleanup(self.conn.execute, 'ROLLBACK')
         self.conn.execute('CREATE TEMP TABLE tdd_video '
                           '(aid bigint PRIMARY KEY, added timestamptz, '
-                          'recent integer, activity integer, freq integer) ON COMMIT DROP')
+                          'recent integer, activity integer, freq integer, '
+                          'tracked boolean NOT NULL DEFAULT true) ON COMMIT DROP')
         self.conn.execute('CREATE TEMP TABLE touched (aid bigint) ON COMMIT DROP')
         self.conn.execute('''CREATE FUNCTION pg_temp.track_updates() RETURNS trigger
             LANGUAGE plpgsql AS $$ BEGIN
@@ -72,7 +73,6 @@ class HourlyClassificationTest(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT count(*) FROM touched').fetchone()[0], 0)
 
     def test_untracked_videos_always_get_freq_zero(self):
-        self.conn.execute('ALTER TABLE pg_temp.tdd_video ADD COLUMN tracked boolean NOT NULL DEFAULT true')
         rows = [(1, 2, 0, True), (2, 2, 2, False), (3, 1, 1, False), (4, 0, 0, False), (5, 1, 0, True)]
         for aid, activity, freq, tracked in rows:
             self.conn.execute('INSERT INTO tdd_video VALUES (%s,%s,0,%s,%s,%s)',
