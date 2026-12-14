@@ -35,7 +35,9 @@ class FakeConnection:
             if self.fail and sql.startswith('update'):
                 raise RuntimeError('db down')
             self.statements.append((sql, params))
-            return mock.Mock(fetchall=mock.Mock(return_value=list(self.current.items())))
+            # Every fake video is tracked: an activity UPDATE touches each aid it names.
+            rowcount = len(params[1]) if 'set activity' in sql else 0
+            return mock.Mock(fetchall=mock.Mock(return_value=list(self.current.items())), rowcount=rowcount)
         row = ('read committed',) if sql == 'SHOW transaction_isolation' else (None,)
         return mock.Mock(fetchone=mock.Mock(return_value=row))
 

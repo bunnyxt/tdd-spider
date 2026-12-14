@@ -212,6 +212,25 @@ independent latest-table rules.
 
 Sprint daily summaries and details remain separately committed observations.
 
+## Video tracking
+
+`tdd_video.tracked` (boolean, default `true`) decides whether a video is still
+collected. The column and the updated last-video and random-pool functions are
+installed outside this repository and are required: apply them before
+deploying this code, and when rolling back, deploy the previous code before
+removing them. Every existing video stays tracked, so installing them changes
+nothing.
+
+| Entry point | Untracked videos |
+| --- | --- |
+| `51_` full scan and hourly/4-hourly runs | Not selected. `freq` is always 0 and `activity` is no longer rewritten. |
+| `15_` metadata refresh | Skipped. |
+| `16_` / `17_` member refresh | Members whose every video (as owner or staff) is untracked are skipped. Members without any video are still refreshed. |
+| `18_` member totals | Excluded. A member left without tracked videos gets an all-zero snapshot, as before for unavailable videos. |
+| `member.last_video_aid`, random video pool | Database functions consider tracked videos only. |
+| `41_`, `62_` | An existing video, tracked or not, is skipped as already present. |
+| `42_`, `71_`, `72_` | Unchanged. |
+
 ## Scheduled maintenance
 
 Pool refresh and partition precreation remain explicit scheduled jobs. See

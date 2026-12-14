@@ -135,11 +135,11 @@ class MemberTotalStatUpdateRunRecordTest(_RunRecordTestBase):
 
     def test_normal_run_records_succeeded_with_counts(self):
         m = _load('18_member-total-stat-update.py')
-        # aid, owner, seven stats, staff, code, state, latest record id
+        # aid, owner, seven stats, staff, code, state, latest record id, tracked
         rows = [
-            [1, 100, 10, 1, 1, 1, 1, 1, 1, None, 0, 0, 11],
-            [2, 100, 20, 2, 2, 2, 2, 2, 2, None, 0, 0, 12],
-            [3, 200, 30, 3, 3, 3, 3, 3, 3, None, 0, 0, 13],
+            [1, 100, 10, 1, 1, 1, 1, 1, 1, None, 0, 0, 11, True],
+            [2, 100, 20, 2, 2, 2, 2, 2, 2, None, 0, 0, 12, True],
+            [3, 200, 30, 3, 3, 3, 3, 3, 3, None, 0, 0, 13, True],
         ]
         session = self.session = _MemberStatSession(rows)
 
@@ -192,7 +192,7 @@ class MemberTotalStatUpdateRunRecordTest(_RunRecordTestBase):
 
     def test_bad_input_fails_before_any_snapshot_is_written(self):
         m = _load('18_member-total-stat-update.py')
-        rows = [[1, 100, None, 1, 1, 1, 1, 1, 1, None, 0, 0, 11]]
+        rows = [[1, 100, None, 1, 1, 1, 1, 1, 1, None, 0, 0, 11, True]]
         session = self.session = _MemberStatSession(rows)
         with mock.patch.object(m, 'query_member_total_stat_inputs', side_effect=session.inputs), self.assertRaises(SystemExit):
             m.member_total_stat_update()
@@ -209,7 +209,7 @@ class MemberTotalStatUpdateRunRecordTest(_RunRecordTestBase):
                 if self.commits == 2:
                     raise RuntimeError('second batch failed')
 
-        rows = [[i, i, 1, 1, 1, 1, 1, 1, 1, None, 0, 0, i] for i in range(1, 1002)]
+        rows = [[i, i, 1, 1, 1, 1, 1, 1, 1, None, 0, 0, i, True] for i in range(1, 1002)]
         session = self.session = FailSecondBatch(rows)
         with mock.patch.object(m, 'query_member_total_stat_inputs', side_effect=session.inputs), self.assertRaises(SystemExit):
             m.member_total_stat_update()

@@ -6,8 +6,8 @@ from util.member_total_stat import aggregate_member_stats, STAT_FIELDS
 
 
 def row(aid=1, mid=10, stats=(10, 1, 2, 3, 4, 5, 6), staff=None,
-        code=0, state=0, record=100):
-    return (aid, mid, *stats, staff, code, state, record)
+        code=0, state=0, record=100, tracked=True):
+    return (aid, mid, *stats, staff, code, state, record, tracked)
 
 
 class MemberTotalStatTest(unittest.TestCase):
@@ -33,6 +33,18 @@ class MemberTotalStatTest(unittest.TestCase):
             self.assertEqual(result[mid]['video_count'], 0)
             self.assertTrue(all(result[mid][f] == 0 for f in STAT_FIELDS))
         self.assertEqual(result[14]['video_count'], 1)
+
+    def test_untracked_videos_are_excluded_and_leave_a_zero_total(self):
+        rows = [row(aid=1, mid=10), row(aid=2, mid=10, stats=(100,) * 7, tracked=False),
+                row(aid=3, mid=11, tracked=False),
+                # staff attribution follows the same rule
+                row(aid=4, mid=12, staff=13, tracked=False), row(aid=4, mid=12, staff=14)]
+        result = self.calculate(rows, {10: 1, 11: 2, 99: 3})
+        self.assertEqual((result[10]['video_count'], result[10]['view']), (1, 10))
+        self.assertEqual(result[11], dict(added=123, mid=11, video_count=0, **dict.fromkeys(STAT_FIELDS, 0)))
+        self.assertEqual(result[13]['video_count'], 0)
+        self.assertEqual(result[14]['video_count'], 1)
+        self.assertEqual(result[99]['video_count'], 0)
 
     def test_staff_full_attribution_missing_profile_and_large_mid(self):
         mids = (2147483647, 2147483648, 9000000000000)

@@ -18,7 +18,8 @@ class HourlyClassificationTest(unittest.TestCase):
         self.addCleanup(self.conn.execute, 'ROLLBACK')
         self.conn.execute('CREATE TEMP TABLE tdd_video '
                           '(aid bigint PRIMARY KEY, added timestamptz, '
-                          'recent integer, activity integer, freq integer) ON COMMIT DROP')
+                          'recent integer, activity integer, freq integer, '
+                          'tracked boolean NOT NULL DEFAULT true) ON COMMIT DROP')
         self.conn.execute('CREATE TEMP TABLE touched (aid bigint) ON COMMIT DROP')
         self.conn.execute('''CREATE FUNCTION pg_temp.track_updates() RETURNS trigger
             LANGUAGE plpgsql AS $$ BEGIN
@@ -70,3 +71,14 @@ class HourlyClassificationTest(unittest.TestCase):
         self.conn.execute('TRUNCATE touched')
         _update_video_freq(self.conn)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM touched').fetchone()[0], 0)
+
+    def test_untracked_videos_always_get_freq_zero(self):
+        rows = [(1, 2, 0, True), (2, 2, 2, False), (3, 1, 1, False), (4, 0, 0, False), (5, 1, 0, True)]
+        for aid, activity, freq, tracked in rows:
+            self.conn.execute('INSERT INTO tdd_video VALUES (%s,%s,0,%s,%s,%s)',
+                              (aid, timestamp(1800000000), activity, freq, tracked))
+        _update_video_freq(self.conn)
+        self.assertEqual(self.conn.execute('SELECT aid,freq FROM tdd_video ORDER BY aid').fetchall(),
+                         [(1, 2), (2, 0), (3, 0), (4, 0), (5, 1)])
+        self.assertEqual(sorted(r[0] for r in self.conn.execute('SELECT aid FROM touched').fetchall()),
+                         [1, 2, 3, 5])

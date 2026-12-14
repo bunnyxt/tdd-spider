@@ -33,13 +33,14 @@ def update_video_activity(desired: Mapping[int, Sequence[int]]) -> int:
 
 def _update_video_activity(conn: Connection, desired: Mapping[int, Sequence[int]]) -> int:
     current = dict(conn.execute('select aid, activity from tdd_video where activity != 0').fetchall())
+    # A video untracked after this scan started keeps the activity 0 it was given.
     changed = 0
     for activity, aids in sorted(desired.items()):
         changes = [aid for aid in aids if current.get(aid, 0) != activity]
         for i in range(0, len(changes), 1000):
-            conn.execute('update tdd_video set activity = %s where aid = ANY(%s)',
-                         (activity, changes[i:i + 1000]))
-        changed += len(changes)
+            # Count rows actually updated: an untracked video is left alone.
+            changed += conn.execute('update tdd_video set activity = %s where aid = ANY(%s) AND tracked',
+                                    (activity, changes[i:i + 1000])).rowcount
     return changed
 
 
@@ -49,6 +50,7 @@ def update_video_freq() -> None:
 
 def _update_video_freq(conn: Connection) -> None:
     # The final legacy UPDATE wins: recent=1 also overrides activity=1.
-    desired = 'CASE WHEN activity = 2 OR recent = 1 THEN 2 WHEN activity = 1 THEN 1 ELSE 0 END'
+    # An untracked video always has freq 0.
+    desired = 'CASE WHEN NOT tracked THEN 0 WHEN activity = 2 OR recent = 1 THEN 2 WHEN activity = 1 THEN 1 ELSE 0 END'
     conn.execute(f'update tdd_video set freq = {desired} '
                  f'where freq IS DISTINCT FROM ({desired})')

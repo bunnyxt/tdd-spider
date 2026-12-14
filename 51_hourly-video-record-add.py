@@ -37,8 +37,8 @@ RecordSpeedRatio = namedtuple('RecordSpeedRatio', [
 
 
 def get_need_insert_aid_list(time_label):
-    # all in-scope videos (tdd_video, code == 0, state == 0); no tid filter --
-    # c0/c30 were merged, the tid == 30 partition no longer means anything.
+    # all in-scope videos (tdd_video, code == 0, state == 0, tracked); no tid
+    # filter -- c0/c30 were merged, the tid == 30 partition no longer means anything.
     if time_label == '04:00':
         # return total (daily full scan)
         return query_all_update_video_aids()

@@ -1,15 +1,21 @@
 """Detached read results; each query releases its pooled connection before return."""
 from __future__ import annotations
+import logging
+
 from psycopg.rows import dict_row
 
 from .basic import engine
 from .models import TddVideo, TddMember
 from .values import epoch, timestamp
 
+logger = logging.getLogger('db')
+
 
 def query_video_via_aid(aid: int) -> TddVideo | None:
+    # Name the columns: added columns (such as tracked) must not break the row type.
+    columns = ','.join('"' + field + '"' for field in TddVideo.fields)
     with engine.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
-        cursor.execute('SELECT * FROM tdd_video WHERE aid = %s', (aid,))
+        cursor.execute('SELECT ' + columns + ' FROM tdd_video WHERE aid = %s', (aid,))
         row = cursor.fetchone()
         return TddVideo(**{key: epoch(value) for key, value in row.items()}) if row else None
 
@@ -21,16 +27,38 @@ def query_member_via_mid(mid: int) -> TddMember | None:
         return TddMember(**{key: epoch(value) for key, value in row.items()}) if row else None
 
 
+def _untracked_aids(conn) -> set[int]:
+    return {row[0] for row in conn.execute('SELECT aid FROM tdd_video WHERE NOT tracked').fetchall()}
+
+
 def query_all_video_aids() -> list[int]:
-    # Metadata refresh includes unavailable videos so their status can recover.
-    # Preserve the existing candidate enumeration; no implicit regrouping.
+    # Metadata refresh includes unavailable videos so their status can recover,
+    # but skips untracked ones. The candidate query is unchanged, so its result
+    # order (which 15_ groups by position) is too; untracked ones are dropped
+    # in Python.
     with engine.connection() as conn:
-        return [row[0] for row in conn.execute('SELECT aid FROM tdd_video').fetchall()]
+        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video').fetchall()]
+        untracked = _untracked_aids(conn)
+    return [aid for aid in aids if aid not in untracked]
 
 
 def query_all_member_mids() -> list[int]:
+    """Members to refresh: all, except those whose every video is untracked.
+
+    Owner and staff both count as participation. A member without any video
+    keeps being refreshed, as before.
+    """
     with engine.connection() as conn:
-        return [row[0] for row in conn.execute('SELECT mid FROM tdd_member').fetchall()]
+        mids = [row[0] for row in conn.execute('SELECT mid FROM tdd_member').fetchall()]
+        skipped = {row[0] for row in conn.execute(
+            'SELECT p.mid FROM ('
+            'SELECT v.mid, v.tracked FROM tdd_video v WHERE v.mid IS NOT NULL '
+            'UNION ALL '
+            'SELECT s.mid, v.tracked FROM tdd_video_staff s JOIN tdd_video v ON v.aid = s.aid'
+            ') p GROUP BY p.mid HAVING NOT bool_or(p.tracked)').fetchall()}
+    if skipped:
+        logger.info('Skip %d member(s) without any tracked video.', len(skipped))
+    return [mid for mid in mids if mid not in skipped]
 
 
 def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None) -> list[int]:
@@ -41,9 +69,15 @@ def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None) -
     if is_tid_30 is not None:
         conditions.append('tid = %s' if is_tid_30 else 'tid <> %s')
         params.append(30)
+    where = ' AND '.join(conditions)
     with engine.connection() as conn:
-        return [row[0] for row in conn.execute(
-            'SELECT aid FROM tdd_video WHERE ' + ' AND '.join(conditions), tuple(params)).fetchall()]
+        # Same candidate query as before tracking existed; filter untracked in Python.
+        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video WHERE ' + where, tuple(params)).fetchall()]
+        untracked = _untracked_aids(conn)
+    selected = [aid for aid in aids if aid not in untracked]
+    if len(selected) < len(aids):
+        logger.info('Skip %d untracked of %d candidate video(s).', len(aids) - len(selected), len(aids))
+    return selected
 
 
 def query_all_update_video_aids(is_tid_30: bool | None = None) -> list[int]:
@@ -66,7 +100,7 @@ def query_video_records_of_given_aid_added_before_given_ts(aid: int, ts: int) ->
 
 
 def query_member_total_stat_inputs() -> tuple[dict[int, int | None], list[tuple[int | None, ...]]]:
-    """Return the known member ids and video/latest/staff rows used by 18_."""
+    """Return the known member ids and video/latest/staff/tracked rows used by 18_."""
     with engine.connection() as conn:
         members = dict(conn.execute(
             'SELECT m.mid, r.id FROM tdd_member m '
@@ -77,7 +111,7 @@ def query_member_total_stat_inputs() -> tuple[dict[int, int | None], list[tuple[
         rows = conn.execute(
             'SELECT v.aid, v.mid AS v_mid, '
             'r.view, r.danmaku, r.reply, r.favorite, r.coin, r.share, r.like, '
-            's.mid AS s_mid, v.code, v.state, r.id '
+            's.mid AS s_mid, v.code, v.state, r.id, v.tracked '
             'FROM tdd_video v '
             'LEFT JOIN tdd_video_record_latest r ON v.aid = r.aid '
             'LEFT JOIN tdd_video_staff s ON v.aid = s.aid '
