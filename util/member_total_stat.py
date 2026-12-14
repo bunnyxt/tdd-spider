@@ -8,8 +8,8 @@ STAT_FIELDS = ('view', 'danmaku', 'reply', 'favorite', 'coin', 'share', 'like')
 def aggregate_member_stats(rows, members, added, logger):
     """Keep staff attribution; members with a previous latest get a zero row.
 
-    rows: aid, owner_mid, seven statistics, staff_mid, code, state, record_id
-    and an optional trailing tracked flag (missing means tracked).
+    rows: aid, owner_mid, seven statistics, staff_mid, code, state, record_id,
+    tracked.
     members: mid -> previous latest record id. Missing profiles do not discard
     attributable statistics. Eligibility matches acquisition's code=0 AND
     state=0 AND tracked; NULL state is explicitly excluded, with a warning.

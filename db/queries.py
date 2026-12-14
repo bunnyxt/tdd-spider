@@ -10,10 +10,6 @@ from .values import epoch, timestamp
 
 logger = logging.getLogger('db')
 
-# The daily full scan collects every candidate, ignoring tracking, when more than
-# this share of the code=0/state=0 videos is untracked. A mass untrack beyond
-# that is treated as a fault, not as a decision, and is reported as an error.
-
 
 def query_video_via_aid(aid: int) -> TddVideo | None:
     # Name the columns: added columns (such as tracked) must not break the row type.
