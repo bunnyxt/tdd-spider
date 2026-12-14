@@ -209,19 +209,10 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual(queries.query_freq_update_video_aids(2), [2])
         self.assertEqual(conn.statements[-1][1], (2,))
 
-    def test_mass_untrack_beyond_the_limit_collects_everything(self):
+    def test_mostly_untracked_candidates_are_still_skipped(self):
         rows = [(aid, aid > 6) for aid in range(1, 11)]  # 6 of 10 untracked
-        conn = FakeConnection(rows)
-        with use(conn), self.assertLogs('db', level='ERROR') as logs:
-            self.assertEqual(queries.query_all_update_video_aids(), list(range(1, 11)))
-        self.assertIn('Untracked share too high: 6 of 10', logs.output[0])
-
-    def test_limit_is_inclusive_and_frequency_runs_are_not_guarded(self):
-        rows = [(aid, aid > 5) for aid in range(1, 11)]  # exactly 50 %
         with use(FakeConnection(rows)):
-            self.assertEqual(queries.query_all_update_video_aids(), list(range(6, 11)))
-        with use(FakeConnection([(1, False), (2, False), (3, True)])):
-            self.assertEqual(queries.query_freq_update_video_aids(1), [3])
+            self.assertEqual(queries.query_all_update_video_aids(), [7, 8, 9, 10])
 
     def test_all_tracked_keeps_every_candidate_in_order(self):
         rows = [(aid, True) for aid in (5, 3, 9)]

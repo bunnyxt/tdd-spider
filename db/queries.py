@@ -13,7 +13,6 @@ logger = logging.getLogger('db')
 # The daily full scan collects every candidate, ignoring tracking, when more than
 # this share of the code=0/state=0 videos is untracked. A mass untrack beyond
 # that is treated as a fault, not as a decision, and is reported as an error.
-FULL_SCAN_MAX_UNTRACKED_RATIO = 0.5
 
 
 def query_video_via_aid(aid: int) -> TddVideo | None:
@@ -60,8 +59,7 @@ def query_all_member_mids() -> list[int]:
     return [mid for mid in mids if mid not in skipped]
 
 
-def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None,
-                       guard: bool = False) -> list[int]:
+def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None) -> list[int]:
     conditions, params = ['code = 0', 'state = 0'], []
     if freq is not None:
         conditions.append('freq = %s')
@@ -74,18 +72,13 @@ def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None,
         rows = conn.execute('SELECT aid, tracked FROM tdd_video WHERE ' + where, tuple(params)).fetchall()
     selected = [aid for aid, tracked in rows if tracked]
     untracked = len(rows) - len(selected)
-    if guard and untracked > len(rows) * FULL_SCAN_MAX_UNTRACKED_RATIO:
-        logger.error('Untracked share too high: %d of %d candidates (limit %.0f%%); '
-                     'collecting every candidate this run.',
-                     untracked, len(rows), FULL_SCAN_MAX_UNTRACKED_RATIO * 100)
-        return [aid for aid, _ in rows]
     if untracked:
         logger.info('Skip %d untracked of %d candidate video(s).', untracked, len(rows))
     return selected
 
 
 def query_all_update_video_aids(is_tid_30: bool | None = None) -> list[int]:
-    return _update_video_aids(is_tid_30=is_tid_30, guard=True)
+    return _update_video_aids(is_tid_30=is_tid_30)
 
 
 def query_freq_update_video_aids(freq: int, is_tid_30: bool | None = None) -> list[int]:

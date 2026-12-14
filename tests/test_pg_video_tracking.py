@@ -78,9 +78,7 @@ class PostgresVideoTrackingTest(unittest.TestCase):
                          'AND aid = ANY(%s) ORDER BY aid', (a,))
         self.assertEqual(logs, [(a[2], '1', '0'), (a[3], '1', '0')])
 
-        # Other fixtures in the shared database may exceed the mass-untrack guard.
-        with mock.patch('db.queries.FULL_SCAN_MAX_UNTRACKED_RATIO', 1.0):
-            selected = set(query_all_update_video_aids())
+        selected = set(query_all_update_video_aids())
         self.assertTrue({a[0], a[1]} <= selected and not {a[2], a[3]} & selected)
         mids = set(query_all_member_mids())
         self.assertTrue({m[0]} <= mids and not {m[1], m[2]} & mids)  # m1: only an untracked video

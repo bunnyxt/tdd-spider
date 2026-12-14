@@ -248,10 +248,6 @@ and member until commit). Every flip is recorded in `tdd_video_log` with
 up a message or when the oldest unconsumed message is more than an hour old.
 Overlapping runs exit immediately.
 
-When more than half of the full-scan candidates are untracked, the full scan
-logs an error and collects all of them; adjust
-`db.queries.FULL_SCAN_MAX_UNTRACKED_RATIO` deliberately if that is expected.
-
 ## Scheduled maintenance
 
 Pool refresh and partition precreation remain explicit scheduled jobs. See
