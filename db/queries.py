@@ -27,13 +27,19 @@ def query_member_via_mid(mid: int) -> TddMember | None:
         return TddMember(**{key: epoch(value) for key, value in row.items()}) if row else None
 
 
+def _untracked_aids(conn) -> set[int]:
+    return {row[0] for row in conn.execute('SELECT aid FROM tdd_video WHERE NOT tracked').fetchall()}
+
+
 def query_all_video_aids() -> list[int]:
     # Metadata refresh includes unavailable videos so their status can recover,
-    # but skips untracked ones. Preserve the existing candidate enumeration
-    # (filter in Python, keep the scan order); no implicit regrouping.
+    # but skips untracked ones. The candidate query is unchanged, so its result
+    # order (which 15_ groups by position) is too; untracked ones are dropped
+    # in Python.
     with engine.connection() as conn:
-        return [aid for aid, tracked in conn.execute('SELECT aid, tracked FROM tdd_video').fetchall()
-                if tracked]
+        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video').fetchall()]
+        untracked = _untracked_aids(conn)
+    return [aid for aid in aids if aid not in untracked]
 
 
 def query_all_member_mids() -> list[int]:
@@ -65,11 +71,12 @@ def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None) -
         params.append(30)
     where = ' AND '.join(conditions)
     with engine.connection() as conn:
-        rows = conn.execute('SELECT aid, tracked FROM tdd_video WHERE ' + where, tuple(params)).fetchall()
-    selected = [aid for aid, tracked in rows if tracked]
-    untracked = len(rows) - len(selected)
-    if untracked:
-        logger.info('Skip %d untracked of %d candidate video(s).', untracked, len(rows))
+        # Same candidate query as before tracking existed; filter untracked in Python.
+        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video WHERE ' + where, tuple(params)).fetchall()]
+        untracked = _untracked_aids(conn)
+    selected = [aid for aid in aids if aid not in untracked]
+    if len(selected) < len(aids):
+        logger.info('Skip %d untracked of %d candidate video(s).', len(aids) - len(selected), len(aids))
     return selected
 
 

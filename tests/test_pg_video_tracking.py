@@ -11,7 +11,9 @@ from unittest import mock
 from uuid import uuid4
 
 from db.basic import engine
-from db.queries import query_all_update_video_aids, query_all_member_mids, query_member_total_stat_inputs
+from db.hourly import update_video_activity
+from db.queries import (query_all_update_video_aids, query_all_member_mids, query_all_video_aids,
+                        query_member_total_stat_inputs)
 from util.member_total_stat import aggregate_member_stats
 
 
@@ -66,6 +68,36 @@ class PostgresVideoTrackingTest(unittest.TestCase):
 
         self.set_tracked(True, [a[2]])
         self.assertEqual(self.last_video(), {m[0]: a[2], m[1]: a[2], m[2]: None})
+
+    def test_candidate_lists_keep_the_original_query_order(self):
+        # 15_ groups candidates by list position, so with every video tracked
+        # the lists must equal the pre-tracking queries, order included.
+        full, metadata = 'SELECT aid FROM tdd_video WHERE code = 0 AND state = 0', 'SELECT aid FROM tdd_video'
+        with engine.connection() as conn, conn.transaction():
+            untracked = [r[0] for r in conn.execute('SELECT aid FROM tdd_video WHERE NOT tracked').fetchall()]
+            conn.execute('UPDATE tdd_video SET tracked = true WHERE NOT tracked')
+        self.addCleanup(self.set_tracked, False, untracked)
+
+        def original(sql):
+            with engine.connection() as conn:
+                return [r[0] for r in conn.execute(sql).fetchall()]
+        self.assertEqual(query_all_video_aids(), original(metadata))
+        self.assertEqual(query_all_update_video_aids(), original(full))
+
+        # Untracking drops the video and leaves the others in place.
+        self.set_tracked(False, [self.aids[1]])
+        self.assertEqual(query_all_video_aids(), [x for x in original(metadata) if x != self.aids[1]])
+        self.assertEqual(query_all_update_video_aids(), [x for x in original(full) if x != self.aids[1]])
+
+    def test_activity_change_count_skips_untracked(self):
+        a = self.aids
+        self.set_tracked(False, [a[0]])
+        # Both start at activity 2; only the tracked one is changed and counted.
+        self.assertEqual(update_video_activity({1: [a[0], a[1]]}), 1)
+        with engine.connection() as conn:
+            activity = dict(conn.execute('SELECT aid, activity FROM tdd_video WHERE aid = ANY(%s)',
+                                         ([a[0], a[1]],)).fetchall())
+        self.assertEqual(activity, {a[0]: 2, a[1]: 1})
 
 
 if __name__ == '__main__':

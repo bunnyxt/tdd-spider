@@ -38,9 +38,9 @@ def _update_video_activity(conn: Connection, desired: Mapping[int, Sequence[int]
     for activity, aids in sorted(desired.items()):
         changes = [aid for aid in aids if current.get(aid, 0) != activity]
         for i in range(0, len(changes), 1000):
-            conn.execute('update tdd_video set activity = %s where aid = ANY(%s) AND tracked',
-                         (activity, changes[i:i + 1000]))
-        changed += len(changes)
+            # Count rows actually updated: an untracked video is left alone.
+            changed += conn.execute('update tdd_video set activity = %s where aid = ANY(%s) AND tracked',
+                                    (activity, changes[i:i + 1000])).rowcount
     return changed
 
 

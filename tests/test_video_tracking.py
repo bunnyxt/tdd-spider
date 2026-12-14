@@ -9,12 +9,18 @@ from task import AlreadyExistError
 
 
 class FakeConnection:
-    def __init__(self, rows=()):
-        self.rows, self.statements = list(rows), []
+    """rows: (aid, tracked) in candidate-query order; untracked aids come from their own query."""
+    def __init__(self, rows=(), rowcount=0):
+        self.rows, self.rowcount, self.statements = list(rows), rowcount, []
 
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
-        return mock.Mock(fetchall=mock.Mock(return_value=self.rows), fetchone=mock.Mock(return_value=None))
+        if 'NOT tracked' in sql:
+            result = [(aid,) for aid, tracked in self.rows if not tracked]
+        else:
+            result = [(aid,) for aid, _ in self.rows]
+        return mock.Mock(fetchall=mock.Mock(return_value=result), fetchone=mock.Mock(return_value=None),
+                         rowcount=self.rowcount)
 
 
 def use(connection):
@@ -27,13 +33,13 @@ class SelectionTest(unittest.TestCase):
         with use(conn), self.assertLogs('db', level='INFO') as logs:
             self.assertEqual(queries.query_all_update_video_aids(), [1, 3])
         self.assertIn('Skip 1 untracked of 3', logs.output[0])
-        self.assertIn('code = 0 AND state = 0', conn.statements[-1][0])
+        self.assertEqual(conn.statements[0][0], 'SELECT aid FROM tdd_video WHERE code = 0 AND state = 0')
 
     def test_frequency_selection_skips_untracked(self):
         conn = FakeConnection([(1, False), (2, True)])
         with use(conn):
             self.assertEqual(queries.query_freq_update_video_aids(2), [2])
-        self.assertEqual(conn.statements[-1][1], (2,))
+        self.assertEqual(conn.statements[0][1], (2,))
 
     def test_mostly_untracked_candidates_are_still_skipped(self):
         rows = [(aid, aid > 6) for aid in range(1, 11)]  # 6 of 10 untracked
@@ -44,6 +50,12 @@ class SelectionTest(unittest.TestCase):
         rows = [(aid, True) for aid in (5, 3, 9)]
         with use(FakeConnection(rows)):
             self.assertEqual(queries.query_all_update_video_aids(), [5, 3, 9])
+
+    def test_metadata_refresh_keeps_the_original_query_and_order(self):
+        conn = FakeConnection([(5, True), (2, False), (9, True), (1, True)])
+        with use(conn):
+            self.assertEqual(queries.query_all_video_aids(), [5, 9, 1])
+        self.assertEqual(conn.statements[0][0], 'SELECT aid FROM tdd_video')
 
 
 class DerivedFieldTest(unittest.TestCase):
@@ -59,6 +71,11 @@ class DerivedFieldTest(unittest.TestCase):
     def test_activity_is_only_written_for_tracked_videos(self):
         statements = self.run_write(hourly._update_video_activity, {2: [1, 2]})
         self.assertEqual(statements, ['update tdd_video set activity = %s where aid = ANY(%s) AND tracked'])
+
+    def test_activity_changed_counts_rows_actually_updated(self):
+        # Two candidates need a change, but one was untracked meanwhile: the
+        # UPDATE touches one row and the count says so.
+        self.assertEqual(hourly._update_video_activity(FakeConnection(rowcount=1), {2: [1, 2]}), 1)
 
 
 class ExistingEntryPointTest(unittest.TestCase):
