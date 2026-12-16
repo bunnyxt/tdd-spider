@@ -3,9 +3,11 @@
 - untrack: an existing video stops being collected (tracked = false; activity
   and freq reset to 0). An unknown aid is skipped.
 - include: an existing video is collected again; a new aid is created with
-  add_video(). A video the API reports as unavailable is skipped.
+  add_video(). Only a video-detail answer that the video is deleted or hidden
+  skips it; any other failure is retried (see UNAVAILABLE_VIDEO_CODES).
 - Same aid: only the newest message counts. An older message is marked
-  superseded when a newer one exists, whatever state the newer one is in.
+  superseded when a newer one exists, whatever state the newer one is in;
+  this is checked again right before creating a new video.
 
 Database-only messages of one batch are applied in a single transaction; if
 it has to wait for a collector's row lock, it yields and the batch stays due. A
@@ -32,10 +34,13 @@ __all__ = ['process_due_batch', 'RETRY_DELAYS_S', 'PROGRESS_RESULTS']
 logger = logging.getLogger('task')
 # Retry a failed include after 10 min, 1 h and 4 h; then give up.
 RETRY_DELAYS_S = (10 * 60, 60 * 60, 4 * 60 * 60)
-# Codes that do not show a video is gone for good: -403 is a login failure and
-# 62004 means the video is still under review, which is common when an include
-# arrives minutes after upload. The retry window (about 5 h) covers most reviews.
-_RETRYABLE_CODES = frozenset({-403, 62004})
+# Only these video-detail answers show a video cannot be collected: -404 deleted,
+# 62002 not visible, 62012 visible to its uploader only. Every other failure -
+# other codes (-403 login, 62004 under review, 5xx), tag or member-card errors
+# from add_video()'s later calls, network - is retried and, after the last
+# retry, marked failed, which fails the run.
+VIDEO_VIEW_ENDPOINT = 'get_video_view'
+UNAVAILABLE_VIDEO_CODES = frozenset({-404, 62002, 62012})
 # Outcomes that move a message out of "never tried": used to tell a slow backlog
 # from a stuck one.
 PROGRESS_RESULTS = frozenset({'untracked', 'retracked', 'no_change', 'superseded', 'unknown_aid',
@@ -86,6 +91,16 @@ def process_due_batch(service: Service | None, *, batch_size: int = 200, deadlin
         if deadline is not None and time.monotonic() >= deadline:
             stats['include_deferred'] += 1  # still due: the next run takes it
             continue
+        # Creating videos takes a while; a newer message may have arrived since
+        # the batch was read. Do not create a video that is no longer wanted.
+        if query_latest_message_ids([m.aid]).get(m.aid, m.message_id) > m.message_id:
+            done = commit_resolutions([Resolution(m.message_id, m.aid, None, SUPERSEDED, 'superseded')],
+                                      added=get_ts_s())
+            if done is None:
+                stats['lock_yield'] += 1
+            elif done:
+                stats['superseded'] += 1
+            continue
         stats[_include_new(m, service, create_video)] += 1
     return stats
 
@@ -100,7 +115,7 @@ def _include_new(m: TrackMessage, service: Service | None,
             return 'lock_yield'  # still pending: the next attempt finds the video and tracks it
         return done[0].result if done else 'no_change'
     except CodeError as error:
-        if error.code in _RETRYABLE_CODES:
+        if error.endpoint != VIDEO_VIEW_ENDPOINT or error.code not in UNAVAILABLE_VIDEO_CODES:
             return _include_failed(m, error)
         logger.warning('Skip include of an unavailable video: message=%d, aid=%d, code=%s.',
                        m.message_id, m.aid, error.code)

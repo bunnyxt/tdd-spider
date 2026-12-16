@@ -166,6 +166,37 @@ class RuleTest(unittest.TestCase):
             tm.process_due_batch(None, create_video=gone)
         self.assertEqual(self.store.status(m), (SKIPPED, 'unavailable'))
 
+    def test_only_a_video_detail_answer_of_gone_skips_an_include(self):
+        cases = [('get_video_view', -404, SKIPPED), ('get_video_view', 62002, SKIPPED),
+                 ('get_video_view', 62012, SKIPPED), ('get_video_view', -500, PENDING),
+                 ('get_video_view', -504, PENDING), ('get_video_view', 62004, PENDING),
+                 ('get_video_tags', -404, PENDING),   # video fine, tags failed
+                 ('get_member_card', -404, PENDING)]  # e.g. a staff member closed the account
+        for i, (endpoint, code, status) in enumerate(cases):
+            with self.subTest(endpoint=endpoint, code=code):
+                m = self.store.send(300 + i, 'include')
+
+                def fail(aid, service, endpoint=endpoint, code=code):
+                    raise CodeError(endpoint, dict, {'aid': aid}, {'code': code}, code)
+                with self.assertLogs('task', level='WARNING'):
+                    tm.process_due_batch(None, create_video=fail)
+                self.assertEqual(self.store.status(m)[0], status)
+                if status == PENDING:
+                    self.assertEqual(self.store.rows[m]['attempts'], 1)
+
+    def test_newer_message_arriving_during_creation_prevents_the_next_create(self):
+        a = self.store.send(400, 'include')
+        b = self.store.send(401, 'include')
+
+        def create_a_then_untrack_b(aid, service):
+            self.create(aid, service)
+            if aid == 400:
+                self.store.send(401, 'untrack', register=False)
+        self.run_batch(create_video=create_a_then_untrack_b)
+        self.assertEqual(self.created, [400])
+        self.assertEqual(self.store.status(a), (APPLIED, 'created'))
+        self.assertEqual(self.store.status(b), (SUPERSEDED, 'superseded'))
+
     def test_failed_include_retries_on_schedule_without_blocking_others(self):
         failing = self.store.send(80, 'include')
         later = self.store.send(1, 'untrack')
@@ -342,6 +373,30 @@ class ScriptTest(unittest.TestCase):
         self.script.read_backlog.return_value = Backlog(0, None, 2)
         stats, _ = self.run_script([Counter(messages=2, include_retry=2)], budget_s=1)
         self.assertEqual(stats['include_retry'], 2)
+
+    def test_new_videos_stop_a_minute_before_the_budget(self):
+        seen = []
+        clock = [0.0]
+        with mock.patch.object(self.script.time, 'monotonic', side_effect=lambda: clock[0]), \
+                mock.patch.object(self.script, 'register_new_messages', return_value=0), \
+                mock.patch.object(self.script, 'process_due_batch',
+                                  side_effect=lambda *a, **k: seen.append(k['deadline'])), \
+                self.assertLogs('81', level='INFO'):
+            self.script.consume_video_track_message(budget_s=540, poll_s=600, sleep=lambda s: None)
+        self.assertEqual(seen, [540 - self.script.INCLUDE_RESERVE_S])
+
+    def test_hard_limit_aborts_an_overrunning_run(self):
+        import time as real_time
+
+        def stuck(*args, **kwargs):
+            real_time.sleep(3)
+        with mock.patch.object(self.script, 'register_new_messages', return_value=0), \
+                mock.patch.object(self.script, 'process_due_batch', side_effect=stuck), \
+                self.assertLogs('81', level='INFO'), self.assertRaises(self.script.RunOverrun):
+            self.script.consume_video_track_message(budget_s=60, poll_s=15, hard_limit_s=1)
+        lock = self.script._acquire_lock()  # released
+        self.assertIsNotNone(lock)
+        lock.close()
 
     def test_overlapping_run_exits_without_consuming(self):
         held = self.script._acquire_lock()

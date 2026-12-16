@@ -5,8 +5,10 @@ result is written back to it. See task/track_message.py for the rules.
 
 Each run lives up to RUN_BUDGET_S and polls for new messages every
 POLL_INTERVAL_S while idle, so a message is usually applied within seconds and
-the gap between runs stays under a minute. The budget ends before the next
-cron start: an overlapping run would find the lock taken and skip.
+the gap between runs stays under a minute. The run must end before the next
+cron start, which would otherwise find the lock taken and skip: no new video is
+started in the last INCLUDE_RESERVE_S (one creation can take several API calls
+with retries), and HARD_LIMIT_S aborts a run that still overruns.
 
 A run fails (non-zero exit, failed run record) when an include was given up,
 when a never-tried message has waited longer than BACKLOG_LIMIT_S and the run
@@ -18,6 +20,7 @@ waiting; that is not an alarm while each run keeps working through them.
 import fcntl
 import logging
 import os
+import signal
 import time
 from collections import Counter
 
@@ -34,6 +37,8 @@ logger = logging.getLogger(script_id)
 
 LOCK_PATH = os.path.join('data', '.81-track-message.lock')
 RUN_BUDGET_S = 9 * 60
+INCLUDE_RESERVE_S = 60
+HARD_LIMIT_S = 9 * 60 + 30
 POLL_INTERVAL_S = 15
 BATCH_SIZE = 200
 BACKLOG_LIMIT_S = 60 * 60
@@ -50,15 +55,32 @@ def _acquire_lock():
     return handle
 
 
+class RunOverrun(Exception):
+    pass
+
+
+def _overrun(signum, frame):
+    raise RunOverrun(f'run exceeded {HARD_LIMIT_S} s')
+
+
 def consume_video_track_message(*, budget_s: float = RUN_BUDGET_S, poll_s: float = POLL_INTERVAL_S,
-                                sleep=time.sleep) -> Counter:
+                                sleep=time.sleep, hard_limit_s: int | None = HARD_LIMIT_S) -> Counter:
     lock = _acquire_lock()
     if lock is None:
         logger.info(f'{script_fullname} is already running; skip this run.')
         return Counter()
+    previous = None
+    if hard_limit_s:
+        # Last resort: unwinds whatever is running (an open transaction rolls back;
+        # a message being worked on stays pending) so the lock is free in time.
+        previous = signal.signal(signal.SIGALRM, _overrun)
+        signal.alarm(hard_limit_s)
     try:
         return _consume(budget_s, poll_s, sleep)
     finally:
+        if hard_limit_s:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
         lock.close()
 
 
@@ -68,7 +90,7 @@ def poll_until(deadline: float, poll_s: float, service: Service, sleep) -> Count
     while True:
         stats['polls'] += 1
         stats['registered'] += register_new_messages()
-        batch = process_due_batch(service, batch_size=BATCH_SIZE, deadline=deadline)
+        batch = process_due_batch(service, batch_size=BATCH_SIZE, deadline=deadline - INCLUDE_RESERVE_S)
         if batch is not None:
             stats.update(batch)
             stats['batches'] += 1

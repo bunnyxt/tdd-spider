@@ -248,22 +248,27 @@ installed outside this repository; apply them before scheduling `81_`.
   no ordering. Setting a row back to `pending` replays it.
 - **Rules.** `untrack` sets `tracked = false` and clears `activity` and
   `freq`; an unknown aid is skipped. `include` tracks an existing video again
-  or creates a new one with `add_video()`; a video the API reports unavailable
-  is skipped, except `-403` (login) and `62004` (still under review), which
-  are retried. For one aid only the newest message counts: an older one is
+  or creates a new one with `add_video()`. Only a video-detail answer that the
+  video is gone (`-404`, `62002`, `62012`) skips it; any other failure - other
+  codes such as `-403` or `62004` (under review), server errors, a tag or
+  member-card error (for example a staff member who closed the account),
+  network - is retried. Right before creating a video the consumer checks
+  again that no newer message for the aid has arrived. For one aid only the newest message counts: an older one is
   marked `superseded`. Every flip is logged in `tdd_video_log` (attr
   `tracked`); changing the column by hand leaves no log.
 - **Batches and locks.** At most 200 messages per transaction, because each
   flip takes last-video advisory locks until commit. A flip that waits more
   than 500 ms for a row lock held by a collector gives up and retries on the
   next poll, so `51_` or `15_` never lose a deadlock to it.
-- **Retries.** A transient failure creating a new video affects only that
-  message: it is retried after 10 minutes, 1 hour and 4 hours, then marked
-  `failed`. Other messages are not held up.
+- **Retries.** A failure creating a new video affects only that message: it
+  is retried after 10 minutes, 1 hour and 4 hours, then marked `failed`, which
+  fails the run. Other messages are not held up.
 - **Schedule.** Run from cron every 10 minutes. Each run lives up to 9 minutes
   and polls every 15 seconds while idle, so a message is usually applied within
   seconds; it must end before the next start, which would otherwise find the
-  lock taken and skip. The run fails when an include was given up, or when a
+  lock taken and skip. No new video is started in the last minute, and a run
+  still going after 9.5 minutes is aborted (the message in progress stays
+  pending). The run fails when an include was given up, or when a
   never-tried message has waited more than an hour and the run made no
   progress. New videos need one API lookup each (a few hundred per run), so a
   large backfill may keep messages waiting for hours without an alarm as long
