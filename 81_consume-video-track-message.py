@@ -55,8 +55,9 @@ def _acquire_lock():
     return handle
 
 
-class RunOverrun(Exception):
-    pass
+class RunOverrun(BaseException):
+    """Not an Exception: handlers that turn failures into retries (the include
+    path, service retries) must not swallow it and spend an attempt."""
 
 
 def _overrun(signum, frame):

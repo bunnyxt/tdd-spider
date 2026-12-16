@@ -398,6 +398,30 @@ class ScriptTest(unittest.TestCase):
         self.assertIsNotNone(lock)
         lock.close()
 
+    def test_hard_limit_during_creation_aborts_and_keeps_the_message(self):
+        import functools
+        import time as real_time
+
+        def slow(aid, service):
+            real_time.sleep(3)
+        for attempts in (0, 3):  # first try, and the last one (would otherwise be marked failed)
+            with self.subTest(attempts=attempts):
+                store = FakeStore()
+                m = store.send(500, 'include')
+                store.rows[m]['attempts'] = attempts
+                with store.patch(), \
+                        mock.patch.object(self.script, 'register_new_messages', side_effect=store.register), \
+                        mock.patch.object(self.script, 'process_due_batch',
+                                          functools.partial(tm.process_due_batch, create_video=slow)), \
+                        self.assertLogs('81', level='INFO'), self.assertRaises(self.script.RunOverrun):
+                    # budget well past the 60 s reserve, so the creation starts
+                    self.script.consume_video_track_message(budget_s=300, poll_s=15, hard_limit_s=1)
+                self.assertEqual(store.status(m), (PENDING, None))
+                self.assertEqual(store.rows[m]['attempts'], attempts)
+                lock = self.script._acquire_lock()
+                self.assertIsNotNone(lock)
+                lock.close()
+
     def test_overlapping_run_exits_without_consuming(self):
         held = self.script._acquire_lock()
         self.addCleanup(held.close)
