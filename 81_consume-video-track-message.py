@@ -9,8 +9,11 @@ the gap between runs stays under a minute. The budget ends before the next
 cron start: an overlapping run would find the lock taken and skip.
 
 A run fails (non-zero exit, failed run record) when an include was given up,
-when a never-tried message has waited longer than BACKLOG_LIMIT_S, or on any
-database error, so that problems show up in the run records and logs.
+when a never-tried message has waited longer than BACKLOG_LIMIT_S and the run
+made no progress on the backlog, or on any database error, so that problems
+show up in the run records and logs. A large backfill of new videos (one API
+lookup each, a few hundred per run) can legitimately leave old messages
+waiting; that is not an alarm while each run keeps working through them.
 """
 import fcntl
 import logging
@@ -21,7 +24,7 @@ from collections import Counter
 from db.track_message import read_backlog, register_new_messages
 from runrecord import track
 from service import Service
-from task.track_message import process_due_batch
+from task.track_message import PROGRESS_RESULTS, process_due_batch
 from util import logging_init, fullname, get_ts_ms, format_duration_summary
 
 script_id = '81'
@@ -93,6 +96,8 @@ def _consume(budget_s: float, poll_s: float, sleep) -> Counter:
             recorder.add_metric('track-message', name, value, 'count')
         recorder.add_metric('track-message', 'pending_waiting', backlog.waiting, 'count')
         recorder.add_metric('track-message', 'pending_retrying', backlog.retrying, 'count')
+        if backlog.oldest_waiting_age_s is not None:
+            recorder.add_metric('track-message', 'oldest_waiting_age', backlog.oldest_waiting_age_s, 's')
         recorder.add_api_stat_metrics(service.stats)
 
         logger.info(f'Finish {script_fullname}!')
@@ -105,8 +110,11 @@ def _consume(budget_s: float, poll_s: float, sleep) -> Counter:
         problems = []
         if stats['include_failed']:
             problems.append(f'{stats["include_failed"]} include message(s) given up')
-        if backlog.oldest_waiting_age_s is not None and backlog.oldest_waiting_age_s > BACKLOG_LIMIT_S:
-            problems.append(f'oldest waiting message is {backlog.oldest_waiting_age_s} s old')
+        progress = sum(stats[name] for name in PROGRESS_RESULTS)
+        if (backlog.oldest_waiting_age_s is not None and backlog.oldest_waiting_age_s > BACKLOG_LIMIT_S
+                and not progress):
+            problems.append(f'oldest waiting message is {backlog.oldest_waiting_age_s} s old '
+                            'and this run made no progress')
         if problems:
             raise RuntimeError('Track-message consumption needs attention: ' + '; '.join(problems))
     return stats

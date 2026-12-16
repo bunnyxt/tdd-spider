@@ -249,7 +249,8 @@ installed outside this repository; apply them before scheduling `81_`.
 - **Rules.** `untrack` sets `tracked = false` and clears `activity` and
   `freq`; an unknown aid is skipped. `include` tracks an existing video again
   or creates a new one with `add_video()`; a video the API reports unavailable
-  is skipped. For one aid only the newest message counts: an older one is
+  is skipped, except `-403` (login) and `62004` (still under review), which
+  are retried. For one aid only the newest message counts: an older one is
   marked `superseded`. Every flip is logged in `tdd_video_log` (attr
   `tracked`); changing the column by hand leaves no log.
 - **Batches and locks.** At most 200 messages per transaction, because each
@@ -262,8 +263,11 @@ installed outside this repository; apply them before scheduling `81_`.
 - **Schedule.** Run from cron every 10 minutes. Each run lives up to 9 minutes
   and polls every 15 seconds while idle, so a message is usually applied within
   seconds; it must end before the next start, which would otherwise find the
-  lock taken and skip. The run fails when an include was given up or a
-  never-tried message has waited more than an hour.
+  lock taken and skip. The run fails when an include was given up, or when a
+  never-tried message has waited more than an hour and the run made no
+  progress. New videos need one API lookup each (a few hundred per run), so a
+  large backfill may keep messages waiting for hours without an alarm as long
+  as every run works through some of them.
 
 ## Scheduled maintenance
 

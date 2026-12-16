@@ -27,13 +27,19 @@ from util import get_ts_s
 from .error import AlreadyExistError
 from .task import add_video
 
-__all__ = ['process_due_batch', 'RETRY_DELAYS_S']
+__all__ = ['process_due_batch', 'RETRY_DELAYS_S', 'PROGRESS_RESULTS']
 
 logger = logging.getLogger('task')
 # Retry a failed include after 10 min, 1 h and 4 h; then give up.
 RETRY_DELAYS_S = (10 * 60, 60 * 60, 4 * 60 * 60)
-# A login failure does not show that a video is unavailable: retry it.
-_RETRYABLE_CODES = frozenset({-403})
+# Codes that do not show a video is gone for good: -403 is a login failure and
+# 62004 means the video is still under review, which is common when an include
+# arrives minutes after upload. The retry window (about 5 h) covers most reviews.
+_RETRYABLE_CODES = frozenset({-403, 62004})
+# Outcomes that move a message out of "never tried": used to tell a slow backlog
+# from a stuck one.
+PROGRESS_RESULTS = frozenset({'untracked', 'retracked', 'no_change', 'superseded', 'unknown_aid',
+                              'created', 'unavailable', 'include_retry', 'include_failed'})
 
 
 def _count(stats: Counter, resolutions: list[Resolution]) -> None:

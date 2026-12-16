@@ -204,6 +204,22 @@ class RuleTest(unittest.TestCase):
         self.run_batch(create_video=flaky)
         self.assertEqual(self.store.status(m), (APPLIED, 'created'))
 
+    def test_video_under_review_is_retried_not_skipped(self):
+        m = self.store.send(91, 'include')
+        calls = []
+
+        def reviewing(aid, service):
+            calls.append(aid)
+            if len(calls) < 3:
+                raise CodeError('get_video_view', dict, {'aid': aid}, {'code': 62004}, 62004)
+            self.create(aid, service)
+        for due in (0, 600, 600 + 3600):
+            self.store.now = due
+            with self.assertLogs('task', level='INFO'):
+                tm.process_due_batch(None, create_video=reviewing)
+        self.assertEqual(self.store.status(m), (APPLIED, 'created'))
+        self.assertEqual(self.store.rows[m]['attempts'], 2)
+
     def test_a_newer_message_supersedes_an_include_waiting_to_retry(self):
         m = self.store.send(95, 'include')
 
@@ -308,12 +324,19 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(sleeps[0], 15)
         self.assertEqual((stats['lock_yield'], stats['untracked']), (1, 5))
 
-    def test_given_up_include_or_old_backlog_fails_the_run(self):
+    def test_given_up_include_or_stuck_backlog_fails_the_run(self):
         with self.assertRaisesRegex(RuntimeError, 'given up'):
             self.run_script([Counter(messages=1, include_failed=1)], budget_s=1)
         self.script.read_backlog.return_value = Backlog(3, 3601, 0)
-        with self.assertRaisesRegex(RuntimeError, '3601 s old'):
+        with self.assertRaisesRegex(RuntimeError, '3601 s old and this run made no progress'):
             self.run_script([None], budget_s=1)
+        with self.assertRaisesRegex(RuntimeError, 'no progress'):  # only yielded to locks
+            self.run_script([Counter(messages=200, lock_yield=1)], budget_s=1)
+
+    def test_slow_backfill_that_keeps_moving_is_not_an_alarm(self):
+        self.script.read_backlog.return_value = Backlog(2000, 3 * 3600, 0)
+        stats, _ = self.run_script([Counter(messages=200, created=180, unavailable=20)], budget_s=1)
+        self.assertEqual(stats['created'], 180)
 
     def test_retrying_messages_do_not_fail_the_run(self):
         self.script.read_backlog.return_value = Backlog(0, None, 2)
