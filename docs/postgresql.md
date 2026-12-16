@@ -231,6 +231,40 @@ nothing.
 | `41_`, `62_` | An existing video, tracked or not, is skipped as already present. |
 | `42_`, `71_`, `72_` | Unchanged. |
 
+### Track messages (`81_`)
+
+An external ingestion service decides which videos to stop or resume
+collecting and appends `include` / `untrack` rows to
+`tdd_video_track_message`. It only inserts; it does not read the table or see
+what happens next. `81_consume-video-track-message.py` applies them. The two
+tables, their grants and `UPDATE (tracked)` for the collector role are
+installed outside this repository; apply them before scheduling `81_`.
+
+- **Processing state.** The spider keeps one row per message in
+  `tdd_video_track_message_process` (`pending`, `applied`, `skipped`,
+  `superseded`, `failed`, plus a result such as `untracked` or `unknown_aid`).
+  New messages are found by anti-join, not by "id greater than the last one",
+  so a message whose transaction commits late is not missed and writers need
+  no ordering. Setting a row back to `pending` replays it.
+- **Rules.** `untrack` sets `tracked = false` and clears `activity` and
+  `freq`; an unknown aid is skipped. `include` tracks an existing video again
+  or creates a new one with `add_video()`; a video the API reports unavailable
+  is skipped. For one aid only the newest message counts: an older one is
+  marked `superseded`. Every flip is logged in `tdd_video_log` (attr
+  `tracked`); changing the column by hand leaves no log.
+- **Batches and locks.** At most 200 messages per transaction, because each
+  flip takes last-video advisory locks until commit. A flip that waits more
+  than 500 ms for a row lock held by a collector gives up and retries on the
+  next poll, so `51_` or `15_` never lose a deadlock to it.
+- **Retries.** A transient failure creating a new video affects only that
+  message: it is retried after 10 minutes, 1 hour and 4 hours, then marked
+  `failed`. Other messages are not held up.
+- **Schedule.** Run from cron every 10 minutes. Each run lives up to 9 minutes
+  and polls every 15 seconds while idle, so a message is usually applied within
+  seconds; it must end before the next start, which would otherwise find the
+  lock taken and skip. The run fails when an include was given up or a
+  never-tried message has waited more than an hour.
+
 ## Scheduled maintenance
 
 Pool refresh and partition precreation remain explicit scheduled jobs. See
