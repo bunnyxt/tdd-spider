@@ -245,10 +245,10 @@ class RateLimitCheckerTest(TestCase):
 
 
 class ServiceWorkerRoutingTest(TestCase):
-    def make_service(self, endpoint, workers, responses):
+    def make_service(self, endpoint, workers, responses, **kwargs):
         service = Service(
-            mode='worker', retry=3, colddown_factor=0,
-            endpoints=endpoints_for(endpoint, workers))
+            mode='worker', colddown_factor=0,
+            endpoints=endpoints_for(endpoint, workers), **kwargs)
         service._session = ScriptedSession(responses)
         return service
 
@@ -376,7 +376,7 @@ class ServiceWorkerRoutingTest(TestCase):
                          ['https://a.invalid/', 'https://a.invalid/'])
 
     @mock.patch('service.worker.random.choice', side_effect=lambda items: items[0])
-    def test_member_card_public_method_uses_special_checker(self, _choice):
+    def test_member_card_can_recover_on_the_fifth_attempt_by_default(self, _choice):
         valid = {
             'code': 0, 'message': '0', 'ttl': 1,
             'data': {'card': {
@@ -388,8 +388,7 @@ class ServiceWorkerRoutingTest(TestCase):
             worker('a', 'https://a.invalid/'),
             worker('b', 'https://b.invalid/'),
         ], {
-            'https://a.invalid/': [response(200, {'code': -352}),
-                                   response(200, valid)],
+            'https://a.invalid/': [response(200, {'code': -352})] * 4 + [response(200, valid)],
             'https://b.invalid/': [response(200, valid)],
         })
 
@@ -397,6 +396,41 @@ class ServiceWorkerRoutingTest(TestCase):
             card = service.get_member_card({'mid': 123})
 
         self.assertEqual((card.mid, card.name), ('123', 'name'))
+        self.assertEqual(len(service._session.calls), 5)
+        self.assertEqual(service.get_default_retry('get_member_card'), 5)
+
+    def test_video_tags_can_recover_on_the_fifth_attempt_by_default(self):
+        url = 'https://only.invalid/'
+        valid = {'code': 0, 'message': 'ok', 'ttl': 1, 'data': []}
+        service = self.make_service('get_video_tags', [worker('only', url)], {
+            url: [response(200, {'code': -504})] * 4 + [response(200, valid)],
+        })
+        with mock.patch('service.Service.time.sleep'):
+            self.assertEqual(service.get_video_tags({'aid': 7}).tags, [])
+        self.assertEqual(len(service._session.calls), 5)
+
+    def test_endpoint_attempt_limits_and_overrides(self):
+        url = 'https://only.invalid/'
+        for endpoint, params, default in [
+            ('get_member_card', {'mid': 7}, 5),
+            ('get_video_tags', {'aid': 7}, 5),
+            ('get_video_view', {'aid': 7}, 3),
+        ]:
+            for config, request, expected in [
+                ({}, {}, default),
+                ({'retry': 3}, {}, 3),
+                ({}, {'retry': 2}, 2),
+                ({'retry': 2}, {'retry': 1}, 1),
+            ]:
+                with self.subTest(endpoint=endpoint, config=config, request=request):
+                    service = self.make_service(endpoint, [worker('only', url)],
+                                                {url: [response(503, b'unavailable')] * 6}, **config)
+                    self.assertEqual(service.get_default_retry(), config.get('retry', 3))
+                    self.assertEqual(service.get_default_retry(endpoint), config.get('retry', default))
+                    with mock.patch('service.Service.time.sleep'), self.assertRaises(ResponseError) as raised:
+                        getattr(service, endpoint)(params, **request)
+                    self.assertEqual(raised.exception.trials, expected)
+                    self.assertEqual(len(service._session.calls), expected)
 
     def test_ordinary_failure_can_retry_the_same_worker(self):
         service = self.make_service('view', [
