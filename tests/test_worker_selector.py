@@ -399,30 +399,38 @@ class ServiceWorkerRoutingTest(TestCase):
         self.assertEqual(len(service._session.calls), 5)
         self.assertEqual(service.get_default_retry('get_member_card'), 5)
 
-    def test_member_card_attempt_limit_and_overrides(self):
+    def test_video_tags_can_recover_on_the_fifth_attempt_by_default(self):
         url = 'https://only.invalid/'
-        for config, request, expected in [
-            ({}, {}, 5),
-            ({'retry': 3}, {}, 3),
-            ({}, {'retry': 2}, 2),
-            ({'retry': 2}, {'retry': 1}, 1),
-        ]:
-            with self.subTest(config=config, request=request):
-                service = self.make_service('get_member_card', [worker('only', url)],
-                                            {url: [response(503, b'unavailable')] * 6}, **config)
-                with mock.patch('service.Service.time.sleep'), self.assertRaises(ResponseError) as raised:
-                    service.get_member_card({'mid': 7}, **request)
-                self.assertEqual(raised.exception.trials, expected)
-                self.assertEqual(len(service._session.calls), expected)
+        valid = {'code': 0, 'message': 'ok', 'ttl': 1, 'data': []}
+        service = self.make_service('get_video_tags', [worker('only', url)], {
+            url: [response(200, {'code': -504})] * 4 + [response(200, valid)],
+        })
+        with mock.patch('service.Service.time.sleep'):
+            self.assertEqual(service.get_video_tags({'aid': 7}).tags, [])
+        self.assertEqual(len(service._session.calls), 5)
 
-    def test_other_endpoints_still_default_to_three_attempts(self):
+    def test_endpoint_attempt_limits_and_overrides(self):
         url = 'https://only.invalid/'
-        service = self.make_service('get_video_view', [worker('only', url)],
-                                    {url: [response(503, b'unavailable')] * 5})
-        self.assertEqual(service.get_default_retry(), 3)
-        with mock.patch('service.Service.time.sleep'), self.assertRaises(ResponseError) as raised:
-            service.get_video_view({'aid': 7})
-        self.assertEqual(raised.exception.trials, 3)
+        for endpoint, params, default in [
+            ('get_member_card', {'mid': 7}, 5),
+            ('get_video_tags', {'aid': 7}, 5),
+            ('get_video_view', {'aid': 7}, 3),
+        ]:
+            for config, request, expected in [
+                ({}, {}, default),
+                ({'retry': 3}, {}, 3),
+                ({}, {'retry': 2}, 2),
+                ({'retry': 2}, {'retry': 1}, 1),
+            ]:
+                with self.subTest(endpoint=endpoint, config=config, request=request):
+                    service = self.make_service(endpoint, [worker('only', url)],
+                                                {url: [response(503, b'unavailable')] * 6}, **config)
+                    self.assertEqual(service.get_default_retry(), config.get('retry', 3))
+                    self.assertEqual(service.get_default_retry(endpoint), config.get('retry', default))
+                    with mock.patch('service.Service.time.sleep'), self.assertRaises(ResponseError) as raised:
+                        getattr(service, endpoint)(params, **request)
+                    self.assertEqual(raised.exception.trials, expected)
+                    self.assertEqual(len(service._session.calls), expected)
 
     def test_ordinary_failure_can_retry_the_same_worker(self):
         service = self.make_service('view', [

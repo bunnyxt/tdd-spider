@@ -260,9 +260,10 @@ installed outside this repository; apply them before scheduling `81_`.
   flip takes last-video advisory locks until commit. A flip that waits more
   than 500 ms for a row lock held by a collector gives up and retries on the
   next poll, so `51_` or `15_` never lose a deadlock to it.
-- **Retries.** Member card lookups default to five HTTP attempts including
-  the first. A per-call `retry` value takes precedence over an explicit
-  `Service(retry=...)` setting, which takes precedence over the endpoint default.
+- **Retries.** Member card and video tag lookups default to five HTTP attempts
+  each, including the first. Other endpoints default to three. A per-call
+  `retry` value takes precedence over an explicit `Service(retry=...)` setting,
+  which takes precedence over the endpoint default.
   If creating a video fails, the consumer retries the message after 10 minutes,
   1 hour and 4 hours, then marks it `failed` and fails the run.
 - **Work sharing.** One consumer selects never-tried messages and due retries

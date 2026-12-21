@@ -61,6 +61,13 @@ def member_card_rate_limit(response: requests.Response) -> Optional[RateLimit]:
     return None
 
 
+# Attempt limits include the initial request.
+DEFAULT_RETRY = 3
+ENDPOINT_RETRIES = {
+    get_member_card.ENDPOINT: 5,
+    get_video_tags.ENDPOINT: 5,
+}
+
 RATE_LIMIT_CHECKERS: dict[str, Callable[[requests.Response], Optional[RateLimit]]] = {
     'get_member_card': member_card_rate_limit,
 }
@@ -158,7 +165,9 @@ class Service:
         """Return the attempt limit including the first request, before per-call overrides."""
         if self._retry is not None:
             return self._retry
-        return 5 if endpoint == get_member_card.ENDPOINT else 3
+        if endpoint is None:
+            return DEFAULT_RETRY
+        return ENDPOINT_RETRIES.get(endpoint, DEFAULT_RETRY)
 
     def get_default_timeout(self) -> float:
         return self._timeout
