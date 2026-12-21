@@ -12,10 +12,9 @@ with retries), and HARD_LIMIT_S aborts a run that still overruns.
 
 A run fails (non-zero exit, failed run record) when an include was given up,
 when a never-tried message has waited longer than BACKLOG_LIMIT_S and the run
-made no progress on the backlog, or on any database error, so that problems
-show up in the run records and logs. A large backfill of new videos (one API
-lookup each, a few hundred per run) can legitimately leave old messages
-waiting; that is not an alarm while each run keeps working through them.
+made no progress on first attempts, or on an unhandled database error.
+The consumer shares time between first attempts and retries. Either queue
+can use all the available time when the other is empty.
 """
 import fcntl
 import logging
@@ -41,6 +40,10 @@ INCLUDE_RESERVE_S = 60
 HARD_LIMIT_S = 9 * 60 + 30
 POLL_INTERVAL_S = 15
 BATCH_SIZE = 200
+# Reconsider both queues between short batches. An in-flight call can overrun
+# its slice; account for the actual time it took before starting another retry.
+SLICE_S = 15
+FIRST_TO_RETRY = 3
 BACKLOG_LIMIT_S = 60 * 60
 
 
@@ -87,18 +90,37 @@ def consume_video_track_message(*, budget_s: float = RUN_BUDGET_S, poll_s: float
 
 def poll_until(deadline: float, poll_s: float, service: Service, sleep) -> Counter:
     """Register and apply messages until the deadline; sleep while idle."""
-    stats = Counter()
+    stats = Counter(first_attempts=0, retry_attempts=0, first_ms=0, retry_ms=0, first_progress=0, created=0)
+    retry_credit = 0.0
+    cutoff = deadline - INCLUDE_RESERVE_S
     while True:
         stats['polls'] += 1
         stats['registered'] += register_new_messages()
-        batch = process_due_batch(service, batch_size=BATCH_SIZE, deadline=deadline - INCLUDE_RESERVE_S)
+        start = time.monotonic()
+        prefer_retries = retry_credit >= SLICE_S
+        batch = process_due_batch(service, batch_size=BATCH_SIZE, prefer_retries=prefer_retries,
+                                  deadline=cutoff, slice_s=SLICE_S)
         if batch is not None:
-            stats.update(batch)
+            now = time.monotonic()
+            elapsed = now - start
+            if batch['retry_batches']:
+                # Do not charge retries for time no first attempt wanted.
+                retry_credit = retry_credit - elapsed if prefer_retries else 0.0
+                stats['retry_ms'] += round(elapsed * 1000)
+            else:
+                retry_credit = min(SLICE_S, retry_credit + elapsed / FIRST_TO_RETRY)
+                stats['first_ms'] += round(elapsed * 1000)
+                stats['first_progress'] += sum(batch[name] for name in PROGRESS_RESULTS)
             stats['batches'] += 1
-            if batch.get('include_deferred') or time.monotonic() >= deadline:
+            stats.update(batch)
+            if batch['include_deferred'] or now >= deadline:
                 break
-            if not batch.get('lock_yield'):
+            if not batch['lock_yield']:
                 continue
+            # A repeated lock timeout must not starve the other queue.
+            retry_credit = 0.0 if batch['retry_batches'] else SLICE_S
+        else:
+            retry_credit = 0.0
         if time.monotonic() + poll_s >= deadline:
             break
         sleep(poll_s)
@@ -116,9 +138,11 @@ def _consume(budget_s: float, poll_s: float, sleep) -> Counter:
         backlog = read_backlog()
 
         for name, value in sorted(stats.items()):
-            recorder.add_metric('track-message', name, value, 'count')
+            recorder.add_metric('track-message', name, value, 'ms' if name.endswith('_ms') else 'count')
         recorder.add_metric('track-message', 'pending_waiting', backlog.waiting, 'count')
         recorder.add_metric('track-message', 'pending_retrying', backlog.retrying, 'count')
+        recorder.add_metric('track-message', 'due_retries', backlog.due_retries, 'count')
+        recorder.add_metric('track-message', 'unregistered', backlog.unregistered, 'count')
         if backlog.oldest_waiting_age_s is not None:
             recorder.add_metric('track-message', 'oldest_waiting_age', backlog.oldest_waiting_age_s, 's')
         recorder.add_api_stat_metrics(service.stats)
@@ -133,11 +157,11 @@ def _consume(budget_s: float, poll_s: float, sleep) -> Counter:
         problems = []
         if stats['include_failed']:
             problems.append(f'{stats["include_failed"]} include message(s) given up')
-        progress = sum(stats[name] for name in PROGRESS_RESULTS)
+        progress = stats['first_progress']
         if (backlog.oldest_waiting_age_s is not None and backlog.oldest_waiting_age_s > BACKLOG_LIMIT_S
                 and not progress):
             problems.append(f'oldest waiting message is {backlog.oldest_waiting_age_s} s old '
-                            'and this run made no progress')
+                            'and this run made no progress on first attempts')
         if problems:
             raise RuntimeError('Track-message consumption needs attention: ' + '; '.join(problems))
     return stats

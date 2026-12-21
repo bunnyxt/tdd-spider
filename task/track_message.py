@@ -12,7 +12,7 @@
 Database-only messages of one batch are applied in a single transaction; if
 it has to wait for a collector's row lock, it yields and the batch stays due. A
 transient add_video() failure only delays that message: it is retried after
-RETRY_DELAYS_S and marked failed after the last one. It never blocks others.
+RETRY_DELAYS_S and marked failed after the last one.
 """
 from __future__ import annotations
 
@@ -53,12 +53,17 @@ def _count(stats: Counter, resolutions: list[Resolution]) -> None:
 
 
 def process_due_batch(service: Service | None, *, batch_size: int = 200, deadline: float | None = None,
+                      prefer_retries: bool = False, slice_s: float | None = None,
                       create_video: Callable[[int, Service], object] = add_video) -> Counter | None:
-    """Handle up to `batch_size` due messages. Return None when none are due."""
-    messages = read_due_messages(batch_size)
+    """Take a batch from one queue, borrowing its turn if it has no work."""
+    messages = read_due_messages(batch_size, retries=prefer_retries)
+    if not messages:
+        messages = read_due_messages(batch_size, retries=not prefer_retries)
     if not messages:
         return None
     stats = Counter(messages=len(messages))
+    if messages[0].attempts:
+        stats['retry_batches'] = 1
     latest = query_latest_message_ids(m.aid for m in messages)
     existing = query_existing_aids(m.aid for m in messages)
 
@@ -87,10 +92,12 @@ def process_due_batch(service: Service | None, *, batch_size: int = 200, deadlin
         logger.info('Track messages %d-%d: %s.', done[0].message_id, done[-1].message_id,
                     dict(sorted(Counter(r.result for r in done).items())))
 
-    for m in new_includes:
-        if deadline is not None and time.monotonic() >= deadline:
-            stats['include_deferred'] += 1  # still due: the next run takes it
-            continue
+    # A slow database read must not use up the entire creation slice.
+    slice_end = time.monotonic() + slice_s if slice_s is not None else None
+    for index, m in enumerate(new_includes):
+        if index and slice_end is not None and time.monotonic() >= slice_end:
+            stats['messages'] -= len(new_includes) - index
+            break  # poll again without sleeping or counting unread items twice
         # Creating videos takes a while; a newer message may have arrived since
         # the batch was read. Do not create a video that is no longer wanted.
         if query_latest_message_ids([m.aid]).get(m.aid, m.message_id) > m.message_id:
@@ -101,6 +108,12 @@ def process_due_batch(service: Service | None, *, batch_size: int = 200, deadlin
             elif done:
                 stats['superseded'] += 1
             continue
+        if deadline is not None and time.monotonic() >= deadline:
+            remaining = len(new_includes) - index
+            stats['messages'] -= remaining
+            stats['include_deferred'] = remaining
+            break
+        stats['retry_attempts' if m.attempts else 'first_attempts'] += 1
         stats[_include_new(m, service, create_video)] += 1
     return stats
 

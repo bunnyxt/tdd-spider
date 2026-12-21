@@ -262,7 +262,16 @@ installed outside this repository; apply them before scheduling `81_`.
   next poll, so `51_` or `15_` never lose a deadlock to it.
 - **Retries.** A failure creating a new video affects only that message: it
   is retried after 10 minutes, 1 hour and 4 hours, then marked `failed`, which
-  fails the run. Other messages are not held up.
+  fails the run.
+- **Work sharing.** One consumer selects never-tried messages and due retries
+  separately, in message ID order within each queue, before applying the
+  200-message limit. When both queues have work, the target is three seconds
+  on first attempts for each second on retries. The consumer checks between
+  creations after 15 seconds and charges the actual batch duration, including
+  slow calls. It lets an in-flight call finish within the run's hard limit.
+  Either queue can use all the time while the other is empty. After a lock
+  timeout the next poll favors the other queue. Live submissions and backfills
+  follow the same rules, including the latest-message check across queues.
 - **Schedule.** Run from cron every 10 minutes. Each run lives up to 9 minutes
   and polls every 15 seconds while idle, so a message is usually applied within
   seconds; it must end before the next start, which would otherwise find the
@@ -270,9 +279,17 @@ installed outside this repository; apply them before scheduling `81_`.
   still going after 9.5 minutes is aborted (the message in progress stays
   pending). The run fails when an include was given up, or when a
   never-tried message has waited more than an hour and the run made no
-  progress. New videos need one API lookup each (a few hundred per run), so a
-  large backfill may keep messages waiting for hours without an alarm as long
-  as every run works through some of them.
+  progress on first attempts. Retry progress alone cannot clear this alarm.
+- **Run metrics.** Under `track-message`, `registered` counts messages picked up
+  this run. `first_progress` counts messages leaving the never-tried queue,
+  including database-only resolutions and messages scheduled for retry.
+  `first_attempts` and `retry_attempts` count calls to create a video, each of
+  which may make several HTTP requests. `first_ms` and `retry_ms` measure time
+  spent processing each queue's batches. Divide `created` by the run duration
+  for the overall creation rate. At run end, `pending_waiting` and
+  `oldest_waiting_age` (seconds, when present) include messages with no process
+  row yet (`unregistered`). `due_retries` is the ready subset of
+  `pending_retrying`, which also includes messages waiting for backoff.
 
 ## Scheduled maintenance
 
