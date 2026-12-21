@@ -54,9 +54,11 @@ class Resolution(NamedTuple):
 
 
 class Backlog(NamedTuple):
-    waiting: int                  # pending, never tried
+    waiting: int                  # never tried, including unregistered messages
     oldest_waiting_age_s: int | None
     retrying: int                 # pending after a failed include
+    due_retries: int = 0
+    unregistered: int = 0
 
 
 def register_new_messages() -> int:
@@ -72,12 +74,14 @@ def _register_new_messages(conn: Connection) -> int:
         'ORDER BY m.id ON CONFLICT (message_id) DO NOTHING').rowcount
 
 
-def read_due_messages(limit: int) -> list[TrackMessage]:
+def read_due_messages(limit: int, *, retries: bool | None = None) -> list[TrackMessage]:
+    """Filter before LIMIT so a backlog cannot hide the other queue."""
     with engine.connection() as conn:
         rows = conn.execute(
             'SELECT message_id, aid, action, attempts FROM tdd_video_track_message_process '
             "WHERE status = 'pending' AND (next_try_at IS NULL OR next_try_at <= now()) "
-            'ORDER BY message_id LIMIT %s', (limit,)).fetchall()
+            'AND (%s::boolean IS NULL OR (attempts > 0) = %s) '
+            'ORDER BY message_id LIMIT %s', (retries, retries, limit)).fetchall()
     return [TrackMessage(*row) for row in rows]
 
 
@@ -190,11 +194,13 @@ def _commit_include_failure(conn: Connection, message_id: int, attempts: int,
 
 def read_backlog() -> Backlog:
     with engine.connection() as conn:
-        waiting, oldest, retrying = conn.execute(
-            'SELECT count(*) FILTER (WHERE p.attempts = 0), '
-            'extract(epoch FROM now() - min(m.created_at) FILTER (WHERE p.attempts = 0))::bigint, '
-            'count(*) FILTER (WHERE p.attempts > 0) '
-            'FROM tdd_video_track_message_process p JOIN tdd_video_track_message m ON m.id = p.message_id '
-            "WHERE p.status = 'pending'").fetchone()
-    return Backlog(waiting, oldest, retrying)
+        row = conn.execute(
+            'SELECT count(*) FILTER (WHERE coalesce(p.attempts, 0) = 0), '
+            'extract(epoch FROM now() - min(m.created_at) FILTER (WHERE coalesce(p.attempts, 0) = 0))::bigint, '
+            'count(*) FILTER (WHERE p.attempts > 0), '
+            'count(*) FILTER (WHERE p.attempts > 0 AND (p.next_try_at IS NULL OR p.next_try_at <= now())), '
+            'count(*) FILTER (WHERE p.message_id IS NULL) '
+            'FROM tdd_video_track_message m LEFT JOIN tdd_video_track_message_process p ON m.id = p.message_id '
+            "WHERE p.status = 'pending' OR p.message_id IS NULL").fetchone()
+    return Backlog(*row)
 

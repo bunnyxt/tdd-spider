@@ -37,8 +37,9 @@ class FakeStore:
             self.rows[i] = dict(status=PENDING, attempts=0, result=None, due=0.0, error=None)
         return len(new)
 
-    def read_due(self, limit):
-        due = [i for i, r in sorted(self.rows.items()) if r['status'] == PENDING and r['due'] <= self.now]
+    def read_due(self, limit, *, retries=None):
+        due = [i for i, r in sorted(self.rows.items()) if r['status'] == PENDING and r['due'] <= self.now
+               and (retries is None or (r['attempts'] > 0) == retries)]
         return [TrackMessage(i, *self.messages[i], self.rows[i]['attempts']) for i in due[:limit]]
 
     def latest(self, aids):
@@ -338,6 +339,8 @@ class ScriptTest(unittest.TestCase):
         stats, sleeps = self.run_script([None], budget_s=60, poll_s=15)
         self.assertEqual(sleeps, [15, 15, 15])  # 0+1, 16+1, 32+1, 48+1 -> 64 >= 60: stop
         self.assertEqual(stats['polls'], 4)
+        self.recorder.add_metric.assert_any_call('track-message', 'first_attempts', 0, 'count')
+        self.recorder.add_metric.assert_any_call('track-message', 'retry_ms', 0, 'ms')
 
     def test_works_through_batches_without_sleeping(self):
         stats, sleeps = self.run_script([Counter(messages=200, untracked=200)] * 3 + [None], budget_s=4.5)
@@ -374,16 +377,108 @@ class ScriptTest(unittest.TestCase):
         stats, _ = self.run_script([Counter(messages=2, include_retry=2)], budget_s=1)
         self.assertEqual(stats['include_retry'], 2)
 
-    def test_new_videos_stop_a_minute_before_the_budget(self):
-        seen = []
-        clock = [0.0]
-        with mock.patch.object(self.script.time, 'monotonic', side_effect=lambda: clock[0]), \
-                mock.patch.object(self.script, 'register_new_messages', return_value=0), \
+    def run_queue(self, store, create, budget_s=540):
+        import functools
+
+        def sleep(seconds):
+            store.now += seconds
+
+        with store.patch(), mock.patch.object(self.script, 'register_new_messages', side_effect=store.register), \
+                mock.patch.object(self.script.time, 'monotonic', side_effect=lambda: store.now), \
                 mock.patch.object(self.script, 'process_due_batch',
-                                  side_effect=lambda *a, **k: seen.append(k['deadline'])), \
-                self.assertLogs('81', level='INFO'):
-            self.script.consume_video_track_message(budget_s=540, poll_s=600, sleep=lambda s: None)
-        self.assertEqual(seen, [540 - self.script.INCLUDE_RESERVE_S])
+                                  functools.partial(tm.process_due_batch, create_video=create)):
+            return self.script.poll_until(budget_s, 15, None, sleep)
+
+    def test_slow_retries_share_time_even_when_older_than_a_full_batch(self):
+        store = FakeStore()
+        for aid in range(1, 201):
+            store.rows[store.send(aid, 'include')]['attempts'] = 1
+        for aid in range(201, 801):
+            store.send(aid, 'include', register=False)
+        order = []
+
+        def create(aid, service):
+            order.append(aid)
+            store.now += 30 if aid <= 200 else 1
+
+        stats = self.run_queue(store, create)
+        self.assertEqual(order[0], 201)
+        self.assertEqual([aid for aid in order if aid <= 200], [1, 2, 3, 4])
+        self.assertEqual((stats['first_attempts'], stats['retry_attempts']), (360, 4))
+        self.assertEqual((stats['first_ms'], stats['retry_ms']), (360000, 120000))
+        self.assertEqual(stats['messages'], stats['created'])
+        self.assertEqual(store.status(5), (PENDING, None))
+        self.assertEqual(store.rows[5]['attempts'], 1)
+
+    def test_new_videos_stop_a_minute_before_the_budget(self):
+        for retry in (False, True):
+            with self.subTest(retry=retry):
+                store = FakeStore()
+                for aid in range(500):
+                    store.rows[store.send(aid, 'include')]['attempts'] = int(retry)
+
+                def create(aid, service):
+                    store.now += 1
+
+                stats = self.run_queue(store, create)
+                self.assertEqual(store.now, 540 - self.script.INCLUDE_RESERVE_S)
+                self.assertEqual(stats['created'], 480)
+                self.assertEqual(stats['messages'], 480)
+                self.assertEqual(stats['include_deferred'], 20)
+                self.assertEqual(store.status(481), (PENDING, None))
+
+    def test_first_attempt_arriving_during_retries_gets_the_next_slice(self):
+        store = FakeStore()
+        for aid in range(1, 5):
+            store.rows[store.send(aid, 'include')]['attempts'] = 1
+        order = []
+
+        def create(aid, service):
+            if not order:
+                store.send(10, 'include', register=False)
+            order.append(aid)
+            store.now += 20
+
+        stats = self.run_queue(store, create, budget_s=110)
+        self.assertEqual(order, [1, 10, 2])
+        self.assertEqual(stats['registered'], 1)
+        self.assertEqual(stats['first_progress'], 1)
+
+    def test_persistent_collector_lock_does_not_starve_the_other_queue(self):
+        for retry_locked in (False, True):
+            with self.subTest(retry_locked=retry_locked):
+                store = FakeStore({1: True})
+                store.locked.add(1)
+                store.rows[store.send(1, 'include')]['attempts'] = int(retry_locked)
+                store.rows[store.send(2, 'include')]['attempts'] = int(not retry_locked)
+                stats = self.run_queue(store, lambda aid, service: None, budget_s=120)
+                self.assertEqual(store.status(1), (PENDING, None))
+                self.assertEqual(store.status(2), (APPLIED, 'created'))
+                self.assertLessEqual(stats['lock_yield'], 8)
+
+    def test_slow_lookup_cannot_consume_every_slice_or_bypass_the_cutoff(self):
+        store = FakeStore()
+        store.send(1, 'include')
+        store.send(2, 'include')
+        lookup = store.latest
+
+        def slow_lookup(aids):
+            store.now += 16
+            return lookup(aids)
+
+        store.latest = slow_lookup
+        stats = self.run_queue(store, lambda aid, service: None, budget_s=120)
+        self.assertEqual(stats['created'], 1)
+        self.assertEqual(stats['include_deferred'], 1)
+        self.assertEqual(store.status(2), (PENDING, None))
+
+    def test_retry_progress_does_not_mask_stuck_first_attempts(self):
+        self.script.read_backlog.return_value = Backlog(2, 3601, 1, 1, 1)
+        with self.assertRaisesRegex(RuntimeError, 'no progress'):
+            self.run_script([Counter(messages=1, retry_batches=1, retry_attempts=1, created=1)], budget_s=1)
+        self.recorder.add_metric.assert_any_call('track-message', 'unregistered', 1, 'count')
+        self.recorder.add_metric.assert_any_call('track-message', 'due_retries', 1, 'count')
+        self.recorder.add_metric.assert_any_call('track-message', 'retry_ms', 1000, 'ms')
 
     def test_hard_limit_aborts_an_overrunning_run(self):
         import time as real_time

@@ -129,6 +129,24 @@ class PostgresTrackMessageTest(unittest.TestCase):
         statuses = [r[2] for r in self.process_rows(self.aids)]
         self.assertEqual((statuses.count('applied'), statuses.count('superseded')), (3, 57))
 
+    def test_due_selection_filters_before_limit_and_counts_unregistered(self):
+        retry, waiting, delayed = [a + 1000 for a in self.aids]
+        self.send((retry, 'include'), (waiting, 'include'), (delayed, 'include'))
+        register_new_messages()
+        messages = {m.aid: m for m in read_due_messages(200)}
+        commit_include_failure(messages[retry].message_id, 1, 0, 'due')
+        commit_include_failure(messages[delayed].message_id, 1, 600, 'later')
+        self.send((retry, 'untrack'))
+        backlog = read_backlog()
+        self.assertEqual((backlog.waiting, backlog.unregistered), (2, 1))
+        self.assertEqual((backlog.retrying, backlog.due_retries), (2, 1))
+        self.assertEqual([m.aid for m in read_due_messages(1, retries=False)], [waiting])
+        self.assertEqual([m.aid for m in read_due_messages(10, retries=True)], [retry])
+        stats = process_due_batch(None, prefer_retries=True, create_video=_unavailable)
+        self.assertEqual(stats['superseded'], 1)  # newer unregistered untrack already wins
+        self.assertEqual(read_backlog().due_retries, 0)
+        commit_include_failure(messages[delayed].message_id, 4, None, 'finish')
+
     def test_failed_include_waits_then_gives_up(self):
         new = self.aids[0] + 600
         self.send((new, 'include'))
