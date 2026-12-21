@@ -69,7 +69,8 @@ RATE_LIMIT_CHECKERS: dict[str, Callable[[requests.Response], Optional[RateLimit]
 class Service:
 
     def __init__(
-            self, headers: Optional[dict] = None, retry: int = 3, timeout: float = 5.0, colddown_factor: float = 1.0,
+            self, headers: Optional[dict] = None, retry: Optional[int] = None,
+            timeout: float = 5.0, colddown_factor: float = 1.0,
             mode: RequestMode = 'direct', pool_maxsize: int = 256, deadline: float = 10.0,
             min_throughput_bps: float = 80_000.0, endpoints: Optional[dict] = None,
             stats: Optional[Union[ApiStatTracker, bool]] = None
@@ -153,8 +154,11 @@ class Service:
     def get_default_headers(self) -> dict:
         return self._headers
 
-    def get_default_retry(self) -> int:
-        return self._retry
+    def get_default_retry(self, endpoint: Optional[str] = None) -> int:
+        """Return the attempt limit including the first request, before per-call overrides."""
+        if self._retry is not None:
+            return self._retry
+        return 5 if endpoint == get_member_card.ENDPOINT else 3
 
     def get_default_timeout(self) -> float:
         return self._timeout
@@ -188,7 +192,7 @@ class Service:
         ua_pool = self.endpoints.get(endpoint, {}).get('user_agents') or UA_LIST
 
         # config
-        retry = retry if retry is not None else self._retry
+        retry = retry if retry is not None else self.get_default_retry(endpoint)
         timeout = timeout if timeout is not None else self._timeout
         colddown_factor = colddown_factor if colddown_factor is not None else self._colddown_factor
         deadline = deadline if deadline is not None else self._deadline
