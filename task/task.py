@@ -2,8 +2,9 @@
 import logging
 import time
 from collections.abc import Iterable, Sequence
+from typing import NamedTuple
 
-from service import Service, ServiceError, CodeError, MemberCard, VideoViewStat
+from service import Service, ServiceError, CodeError, MemberCard, VideoViewStat, VideoViewStaffItem
 from db import TddVideo, TddVideoLog, TddMemberLog, TddSprintVideoRecord
 from db.ingest import HistoryKey
 from db.queries import query_video_via_aid, query_member_via_mid
@@ -90,7 +91,25 @@ def _prepare_members(aid: int, mids: Iterable[int], service: Service,
 
 
 
+class PreparedVideo(NamedTuple):
+    video: NewVideo
+    members: list[NewMember]
+    staff: list[VideoViewStaffItem] | None
+    record: VideoRecord
+
+    def commit(self) -> TddVideo:
+        inserted = create_video(self.video, new_members=self.members, staff=self.staff, first_record=self.record)
+        if inserted is None:
+            raise AlreadyExistError(table='tdd_video', params={'aid': self.video.aid})
+        return inserted
+
+
 def add_video(aid: int, service: Service, test_exist: bool = True) -> TddVideo:
+    return prepare_video(aid, service, test_exist).commit()
+
+
+def prepare_video(aid: int, service: Service, test_exist: bool = True) -> PreparedVideo:
+    """Read profiles and observations without changing any stored state."""
     if test_exist and query_video_via_aid(aid) is not None:
         raise AlreadyExistError(table='tdd_video',params={'aid':aid})
     video_view = service.get_video_view({'aid':aid})
@@ -108,11 +127,7 @@ def add_video(aid: int, service: Service, test_exist: bool = True) -> TddVideo:
         pubdate=video_view.pubdate, desc=video_view.desc, tags=tags,
         attribute=video_view.attribute, state=video_view.state, forward=video_view.forward,
         code=0, hasstaff=1 if video_view.staff is not None else 0, isvc=isvc, recent=2)
-    inserted = create_video(new_video, new_members=list(members.values()),
-                            staff=video_view.staff, first_record=record)
-    if inserted is None:
-        raise AlreadyExistError(table='tdd_video',params={'aid':aid})
-    return inserted
+    return PreparedVideo(new_video, list(members.values()), video_view.staff, record)
 
 
 

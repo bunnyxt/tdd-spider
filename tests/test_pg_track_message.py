@@ -9,6 +9,7 @@ import os
 import threading
 import unittest
 from datetime import timedelta
+from unittest import mock
 from uuid import uuid4
 
 import psycopg
@@ -16,7 +17,8 @@ import psycopg
 from db.basic import engine
 from db.track_message import (FAILED, PENDING, commit_include_failure, read_backlog, read_due_messages,
                               register_new_messages)
-from service import CodeError
+from service import CodeError, MemberCard
+from test_endpoint_get_video_view import expected_result
 from task.track_message import process_due_batch
 
 WRITER_DSN = os.environ.get('TDD_PG_TRACK_WRITER_DSN')
@@ -66,6 +68,38 @@ class PostgresTrackMessageTest(unittest.TestCase):
     def video(self, aid):
         with engine.connection() as conn:
             return conn.execute('SELECT tracked, activity, freq FROM tdd_video WHERE aid = %s', (aid,)).fetchone()
+
+    def test_parallel_creation_with_shared_owner_and_newer_untrack(self):
+        aids = [self.mid + i for i in range(10, 14)]
+        owner = self.mid + 100
+        self.send(*[(a, 'include') for a in aids])
+        register_new_messages()
+        service = mock.Mock()
+        view = expected_result()
+        barrier = threading.Barrier(len(aids), timeout=5)
+
+        def fetch(params):
+            aid = params['aid']
+            barrier.wait()
+            if aid == aids[0]:
+                self.send((aid, 'untrack'))
+            return view._replace(aid=aid, owner=view.owner._replace(mid=owner),
+                                 bvid=f'BV{aid % 10000000000:010d}', staff=[])
+
+        service.get_video_view.side_effect = fetch
+        service.get_video_tags.return_value.tags = []
+        service.get_member_card.return_value = MemberCard(owner, 'owner', '', '', '')
+        stats = process_due_batch(service, fetch_workers=4)
+        self.assertEqual((stats['created'], stats['superseded']), (3, 1))
+        self.assertIsNone(self.video(aids[0]))
+        with engine.connection() as conn:
+            records = conn.execute('SELECT v.aid FROM tdd_video v JOIN tdd_video_record r USING (aid) '
+                                   'JOIN tdd_member m ON m.mid = v.mid WHERE v.mid = %s AND v.tracked',
+                                   (owner,)).fetchall()
+        self.assertCountEqual([r[0] for r in records], aids[1:])
+        register_new_messages()
+        with self.assertLogs('task', level='WARNING'):
+            self.assertEqual(process_due_batch(service, fetch_workers=4)['unknown_aid'], 1)
 
     def test_rules_end_to_end(self):
         a, unknown = self.aids, self.aids[0] + 500

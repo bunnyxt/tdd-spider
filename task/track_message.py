@@ -20,6 +20,10 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import Future
+from functools import partial
+from queue import SimpleQueue
+from threading import Thread
 
 from db.track_message import (INCLUDE, UNTRACK, APPLIED, SKIPPED, SUPERSEDED, Resolution, TrackMessage,
                               commit_include_failure, commit_resolutions, query_existing_aids,
@@ -27,7 +31,7 @@ from db.track_message import (INCLUDE, UNTRACK, APPLIED, SKIPPED, SUPERSEDED, Re
 from service import CodeError, Service
 from util import get_ts_s
 from .error import AlreadyExistError
-from .task import add_video
+from .task import PreparedVideo, add_video, prepare_video
 
 __all__ = ['process_due_batch', 'RETRY_DELAYS_S', 'PROGRESS_RESULTS']
 
@@ -54,8 +58,13 @@ def _count(stats: Counter, resolutions: list[Resolution]) -> None:
 
 def process_due_batch(service: Service | None, *, batch_size: int = 200, deadline: float | None = None,
                       prefer_retries: bool = False, slice_s: float | None = None,
+                      fetch_workers: int = 1,
                       create_video: Callable[[int, Service], object] = add_video) -> Counter | None:
     """Take a batch from one queue, borrowing its turn if it has no work."""
+    if type(fetch_workers) is not int or not 1 <= fetch_workers <= 4:
+        raise ValueError('fetch_workers must be between 1 and 4')
+    if fetch_workers > 1 and create_video is not add_video:
+        raise ValueError('custom create_video requires serial processing')
     messages = read_due_messages(batch_size, retries=prefer_retries)
     if not messages:
         messages = read_due_messages(batch_size, retries=not prefer_retries)
@@ -94,34 +103,63 @@ def process_due_batch(service: Service | None, *, batch_size: int = 200, deadlin
 
     # A slow database read must not use up the entire creation slice.
     slice_end = time.monotonic() + slice_s if slice_s is not None else None
-    for index, m in enumerate(new_includes):
-        if index and slice_end is not None and time.monotonic() >= slice_end:
-            stats['messages'] -= len(new_includes) - index
-            break  # poll again without sleeping or counting unread items twice
-        # Creating videos takes a while; a newer message may have arrived since
-        # the batch was read. Do not create a video that is no longer wanted.
-        if query_latest_message_ids([m.aid]).get(m.aid, m.message_id) > m.message_id:
-            done = commit_resolutions([Resolution(m.message_id, m.aid, None, SUPERSEDED, 'superseded')],
-                                      added=get_ts_s())
-            if done is None:
-                stats['lock_yield'] += 1
-            elif done:
-                stats['superseded'] += 1
-            continue
-        if deadline is not None and time.monotonic() >= deadline:
-            remaining = len(new_includes) - index
-            stats['messages'] -= remaining
-            stats['include_deferred'] = remaining
+    ready: SimpleQueue[tuple[TrackMessage, Future[PreparedVideo]]] = SimpleQueue()
+    index = active = 0
+    while True:
+        while index < len(new_includes) and active < fetch_workers and not stats['include_deferred']:
+            if index and slice_end is not None and time.monotonic() >= slice_end:
+                break
+            m = new_includes[index]
+            if _superseded(m, stats):
+                index += 1
+                continue
+            if deadline is not None and time.monotonic() >= deadline:
+                stats['include_deferred'] = len(new_includes) - index
+                break
+            index += 1
+            stats['retry_attempts' if m.attempts else 'first_attempts'] += 1
+            if fetch_workers == 1:
+                stats[_include_new(m, partial(create_video, m.aid, service))] += 1
+            else:
+                # Each thread performs just one read-only fetch. A hard alarm can
+                # interrupt the consumer without joining a stalled network call.
+                Thread(target=_fetch, args=(m, service, ready), daemon=True).start()
+                active += 1
+        if not active:
             break
-        stats['retry_attempts' if m.attempts else 'first_attempts'] += 1
-        stats[_include_new(m, service, create_video)] += 1
+        m, prepared = ready.get()
+        active -= 1
+        # Only this thread writes. Recheck even before recording a failed fetch.
+        if not _superseded(m, stats):
+            stats[_include_new(m, lambda: prepared.result().commit())] += 1
+    stats['messages'] -= len(new_includes) - index
     return stats
 
 
-def _include_new(m: TrackMessage, service: Service | None,
-                 create_video: Callable[[int, Service], object]) -> str:
+def _fetch(m: TrackMessage, service: Service, ready: SimpleQueue) -> None:
+    result: Future[PreparedVideo] = Future()
     try:
-        create_video(m.aid, service)
+        result.set_result(prepare_video(m.aid, service))
+    except BaseException as error:
+        result.set_exception(error)
+    ready.put((m, result))
+
+
+def _superseded(m: TrackMessage, stats: Counter) -> bool:
+    if query_latest_message_ids([m.aid]).get(m.aid, m.message_id) <= m.message_id:
+        return False
+    done = commit_resolutions([Resolution(m.message_id, m.aid, None, SUPERSEDED, 'superseded')],
+                              added=get_ts_s())
+    if done is None:
+        stats['lock_yield'] += 1
+    else:
+        _count(stats, done)
+    return True
+
+
+def _include_new(m: TrackMessage, create: Callable[[], object]) -> str:
+    try:
+        create()
     except AlreadyExistError:  # created meanwhile: track it like an existing video
         done = commit_resolutions([Resolution(m.message_id, m.aid, True)], added=get_ts_s())
         if done is None:
@@ -132,13 +170,18 @@ def _include_new(m: TrackMessage, service: Service | None,
             return _include_failed(m, error)
         logger.warning('Skip include of an unavailable video: message=%d, aid=%d, code=%s.',
                        m.message_id, m.aid, error.code)
-        commit_resolutions([Resolution(m.message_id, m.aid, None, SKIPPED, 'unavailable')], added=get_ts_s())
-        return 'unavailable'
+        return _resolve_include(m, SKIPPED, 'unavailable')
     except Exception as error:  # worker, network or database failure
         return _include_failed(m, error)
     logger.info('Video created from include message: message=%d, aid=%d.', m.message_id, m.aid)
-    commit_resolutions([Resolution(m.message_id, m.aid, None, APPLIED, 'created')], added=get_ts_s())
-    return 'created'
+    return _resolve_include(m, APPLIED, 'created')
+
+
+def _resolve_include(m: TrackMessage, status: str, result: str) -> str:
+    done = commit_resolutions([Resolution(m.message_id, m.aid, None, status, result)], added=get_ts_s())
+    if done is None:
+        return 'lock_yield'
+    return result if done else 'already_resolved'
 
 
 def _describe(error: Exception) -> str:

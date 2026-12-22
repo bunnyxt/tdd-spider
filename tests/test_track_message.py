@@ -2,6 +2,7 @@
 import importlib
 import os
 import tempfile
+import threading
 import unittest
 from collections import Counter
 from unittest import mock
@@ -296,6 +297,90 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.store.status(m), (PENDING, None))
         self.assertEqual(self.created, [])
 
+    def test_parallel_reads_bounded_with_only_consumer_committing(self):
+        for aid in range(40, 48):
+            self.store.send(aid, 'include')
+        barrier = threading.Barrier(4, timeout=5)
+        writers = []
+        active = set()
+        lock = threading.Lock()
+        peaks = []
+
+        def prepare(aid, service):
+            with lock:
+                active.add(aid)
+                peaks.append(len(active))
+            barrier.wait()
+            with lock:
+                active.remove(aid)
+            return mock.Mock(commit=lambda: writers.append((aid, threading.get_ident())))
+
+        with mock.patch.object(tm, 'prepare_video', prepare):
+            stats = tm.process_due_batch(None, fetch_workers=4)
+        self.assertEqual(max(peaks), 4)
+        self.assertEqual(stats['created'], 8)
+        self.assertCountEqual(writers, [(aid, threading.get_ident()) for aid in range(40, 48)])
+
+    def test_parallel_results_recheck_newer_decisions_even_on_failure(self):
+        for aid in (30, 31):
+            self.store.send(aid, 'include')
+        prepared = mock.Mock()
+        lock = threading.Lock()
+
+        def fetch(aid, service):
+            with lock:
+                self.store.send(aid, 'untrack', register=False)
+            if aid == 31:
+                raise ConnectionError('unreachable')
+            return prepared
+
+        with mock.patch.object(tm, 'prepare_video', fetch):
+            stats = tm.process_due_batch(None, fetch_workers=2)
+        self.assertEqual(stats['superseded'], 2)
+        self.assertEqual(stats['include_retry'], 0)
+        prepared.commit.assert_not_called()
+
+    def test_parallel_retry_skip_and_success_are_independent(self):
+        for aid in (40, 41, 42):
+            self.store.send(aid, 'include')
+
+        def fetch(aid, service):
+            if aid != 42:
+                endpoint = 'get_video_view' if aid == 40 else 'get_member_card'
+                raise CodeError(endpoint, dict, {'aid': aid}, {'code': -404}, -404)
+            return mock.Mock()
+
+        with mock.patch.object(tm, 'prepare_video', fetch), self.assertLogs('task', level='WARNING'):
+            stats = tm.process_due_batch(None, fetch_workers=2)
+        self.assertEqual([self.store.status(i) for i in (1, 2, 3)],
+                         [(SKIPPED, 'unavailable'), (PENDING, None), (APPLIED, 'created')])
+        self.assertEqual(stats['include_retry'], 1)
+        self.assertEqual(self.store.rows[2]['due'], 600)
+
+    def test_parallel_deadline_drains_only_started_reads(self):
+        for aid in range(50, 55):
+            self.store.send(aid, 'include')
+        clock = [0]
+        prepared = mock.Mock()
+        prepared.commit.side_effect = lambda: clock.__setitem__(0, 10)
+        with mock.patch.object(tm.time, 'monotonic', side_effect=lambda: clock[0]), \
+                mock.patch.object(tm, 'prepare_video', return_value=prepared):
+            stats = tm.process_due_batch(None, fetch_workers=2, deadline=8)
+        self.assertEqual((stats['created'], stats['include_deferred'], stats['messages']), (2, 3, 2))
+        self.assertEqual(len(self.store.read_due(5)), 3)
+
+    def test_resolution_lock_timeout_does_not_report_progress(self):
+        self.store.send(40, 'include')
+        with mock.patch.object(tm, 'commit_resolutions', side_effect=[[], None]):
+            stats = self.run_batch()
+        self.assertEqual((stats['lock_yield'], stats['created']), (1, 0))
+        self.assertEqual(self.store.status(1), (PENDING, None))
+
+    def test_invalid_fetch_limit_rejected_before_queue_access(self):
+        for value in (0, 5, 1.5):
+            with self.assertRaises(ValueError):
+                tm.process_due_batch(None, fetch_workers=value)
+
 
 class ScriptTest(unittest.TestCase):
     def setUp(self):
@@ -516,6 +601,36 @@ class ScriptTest(unittest.TestCase):
                 lock = self.script._acquire_lock()
                 self.assertIsNotNone(lock)
                 lock.close()
+
+    def test_alarm_during_prefetch_leaves_no_background_writer(self):
+        store = FakeStore()
+        m = store.send(99, 'include')
+        store.rows[m]['attempts'] = 3
+        release = threading.Event()
+        finished = threading.Event()
+        prepared = mock.Mock()
+
+        def blocked(aid, service):
+            release.wait(5)
+            finished.set()
+            return prepared
+
+        with mock.patch.dict(os.environ, TDD_TRACK_FETCH_WORKERS='4'), store.patch(), \
+                mock.patch.object(self.script, 'register_new_messages', side_effect=store.register), \
+                mock.patch.object(tm, 'prepare_video', blocked), self.assertLogs('81', level='INFO'):
+            try:
+                with self.assertRaises(self.script.RunOverrun):
+                    self.script.consume_video_track_message(budget_s=300, hard_limit_s=1)
+                self.assertFalse(finished.is_set())
+                lock = self.script._acquire_lock()
+                self.assertIsNotNone(lock)
+                lock.close()
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(2))
+        prepared.commit.assert_not_called()
+        self.assertEqual(store.status(m), (PENDING, None))
+        self.assertEqual(store.rows[m]['attempts'], 3)
 
     def test_overlapping_run_exits_without_consuming(self):
         held = self.script._acquire_lock()
