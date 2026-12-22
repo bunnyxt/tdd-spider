@@ -248,7 +248,7 @@ installed outside this repository; apply them before scheduling `81_`.
   no ordering. Setting a row back to `pending` replays it.
 - **Rules.** `untrack` sets `tracked = false` and clears `activity` and
   `freq`; an unknown aid is skipped. `include` tracks an existing video again
-  or creates a new one with `add_video()`. Only a video-detail answer that the
+  or creates a new one. Only a video-detail answer that the
   video is gone (`-404`, `62002`, `62012`) skips it; any other failure - other
   codes such as `-403` or `62004` (under review), server errors, a tag or
   member-card error (for example a staff member who closed the account),
@@ -256,6 +256,16 @@ installed outside this repository; apply them before scheduling `81_`.
   again that no newer message for the aid has arrived. For one aid only the newest message counts: an older one is
   marked `superseded`. Every flip is logged in `tdd_video_log` (attr
   `tracked`); changing the column by hand leaves no log.
+- **Parallel fetches.** Set `TDD_TRACK_FETCH_WORKERS` on the consumer to an
+  integer from 1 to 4. The default of 1 keeps creation serial. Larger values
+  overlap read-only requests for video details, tags and missing member
+  profiles across different videos. The single consumer checks for newer
+  messages again as each fetch completes and applies the results serially
+  in completion order. The time slice and creation cutoff stop new fetches.
+  Reads already in progress can finish until the hard timeout. Interrupted
+  reads cannot write or spend a retry. Watch endpoint errors and pending
+  message ages when increasing concurrency. Unset the variable to restore
+  serial operation on the next run.
 - **Batches and locks.** At most 200 messages per transaction, because each
   flip takes last-video advisory locks until commit. A flip that waits more
   than 500 ms for a row lock held by a collector gives up and retries on the
@@ -284,7 +294,8 @@ installed outside this repository; apply them before scheduling `81_`.
   never-tried message has waited more than an hour and the run made no
   progress on first attempts. Retry progress alone cannot clear this alarm.
 - **Run metrics.** Under `track-message`, `registered` counts messages picked up
-  this run. `first_progress` counts messages leaving the never-tried queue,
+  this run. `fetch_workers` records the configured concurrency.
+  `first_progress` counts messages leaving the never-tried queue,
   including database-only resolutions and messages scheduled for retry.
   `first_attempts` and `retry_attempts` count calls to create a video, each of
   which may make several HTTP requests. `first_ms` and `retry_ms` measure time
