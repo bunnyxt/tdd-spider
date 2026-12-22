@@ -1,10 +1,10 @@
 """
-Per-entry-point verification that the five summary-reporting production
-scripts (15_/16_/17_/62_/71_) open, populate and close a run record
+Per-entry-point verification that the four summary-reporting production
+scripts (15_/16_/17_/71_) open, populate and close a run record
 without changing their duration / JobStat summary behaviour.
 
 Each script is imported by file path and its collaborators (Service, DB queries,
-the Job classes / JobPool, ``requests``) are replaced with inert fakes, then
+the Job classes / JobPool) are replaced with inert fakes, then
 the top-level work function is driven once for a normal run and once for a
 failing run. The assertions are:
 
@@ -18,7 +18,6 @@ a bare checkout.
 """
 
 import importlib.util
-import io
 import logging
 import os
 import sys
@@ -277,61 +276,6 @@ class SummaryScriptRunRecordTest(unittest.TestCase):
             'queue_full_dropped=%d, fetch_failed=%d, unfetched=%d.', 1, 0, 0, 1, 0)
         log.error.assert_not_called()
         log.warning.assert_not_called()
-
-    # ----------------------------------------------------------------- 62_ ---
-    def test_62_requires_an_explicit_positive_issue(self):
-        m = _load('62_add-evocalrank-video.py')
-        with mock.patch.object(m, 'add_evocalrank_video') as ingest, \
-             mock.patch.object(m, 'logging_init') as init, \
-             mock.patch('sys.stderr', new_callable=io.StringIO):
-            for argv in ([], ['-r', '0'], ['--ranknum', '-1']):
-                with self.subTest(argv=argv), self.assertRaises(SystemExit) as ctx:
-                    m.main(argv)
-                self.assertEqual(ctx.exception.code, 2)
-            init.assert_not_called()
-            ingest.assert_not_called()
-
-    def test_62_manual_import(self):
-        m = _load('62_add-evocalrank-video.py')
-        for option in ('-r', '--ranknum'):
-            with self.subTest(option=option), \
-                 mock.patch.object(m, 'logging_init'), \
-                 mock.patch.object(m, 'add_evocalrank_video') as ingest:
-                m.main([option, '700'])
-                ingest.assert_called_once_with(700)
-
-    def test_62_add_evocalrank_video(self):
-        m = _load('62_add-evocalrank-video.py')
-        merged = _stat(5, success=5, other_exception=0)
-        resp = mock.Mock()
-        resp.json.return_value = {}  # no ranks -> no aids, still a clean run
-
-        with mock.patch.object(m, 'Service', _FakeService), \
-             mock.patch.object(m.requests, 'get', return_value=resp), \
-             mock.patch.object(m, 'AddVideoJob',
-                               lambda *a, **kw: _FakeJob(merged)):
-            m.add_evocalrank_video(700)
-
-        (run_id, script_name, status, _), = self._runs()
-        self.assertEqual(script_name, '62_add-evocalrank-video')
-        self.assertEqual(status, 'succeeded')
-        # merged over 50 fake jobs: total_count 5 * 50, condition scaled too
-        self.assertEqual(self._metrics(run_id)['add-evocalrank-video']['total_count'], 250.0)
-
-    def test_62_fetch_failure_exits_and_records_failed(self):
-        m = _load('62_add-evocalrank-video.py')
-        resp = mock.Mock()
-        resp.raise_for_status.side_effect = RuntimeError('503')
-
-        with mock.patch.object(m, 'Service', _FakeService), \
-             mock.patch.object(m.requests, 'get', return_value=resp):
-            with self.assertRaises(SystemExit) as ctx:
-                m.add_evocalrank_video(700)
-
-        self.assertEqual(ctx.exception.code, 1)
-        (_, _, status, finished_at), = self._runs()
-        self.assertEqual(status, 'failed')
-        self.assertTrue(finished_at)
 
     # ----------------------------------------------------------------- 71_ ---
     def test_71_add_sprint_video_record(self):

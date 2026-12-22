@@ -142,7 +142,7 @@ class OverviewTest(_ServerFixture):
         new.finish('succeeded')
         self.new_15 = new.run_id
 
-        RunRecorder.start('62_add-evocalrank-video', db_path=self.db).finish('failed')
+        RunRecorder.start('99_retired-job', db_path=self.db).finish('failed')
 
     def test_one_row_per_script_latest_run(self):
         status, _, body = self.get('/')
@@ -150,7 +150,7 @@ class OverviewTest(_ServerFixture):
         self.assertIn('<h1>run records</h1>', body)
         # one row each, linking to the per-script page
         self.assertIn('<a href="/script/15_update-video-info">', body)
-        self.assertIn('<a href="/script/62_add-evocalrank-video">', body)
+        self.assertIn('<a href="/script/99_retired-job">', body)
         # the newer 15_ run's numbers, not the older one's
         self.assertIn('video-update/total_count=120', body)
         self.assertNotIn('update_exception=9', body)
@@ -183,9 +183,9 @@ class OverviewTest(_ServerFixture):
         self.assertEqual(status, 200)
         self.assertEqual(payload['schema_version'], schema.SCHEMA_VERSION)
         self.assertEqual(payload['count'], 2)
-        self.assertEqual(payload['unhealthy'], ['62_add-evocalrank-video'])
+        self.assertEqual(payload['unhealthy'], ['99_retired-job'])
         names = [s['script_name'] for s in payload['scripts']]
-        self.assertEqual(names, ['15_update-video-info', '62_add-evocalrank-video'])
+        self.assertEqual(names, ['15_update-video-info', '99_retired-job'])
         s15 = payload['scripts'][0]
         self.assertEqual(s15['run_id'], self.new_15)
         km = {(m['scope'], m['name']): m['value'] for m in s15['key_metrics']}
@@ -425,7 +425,7 @@ class TrendDurationNotDoubledTest(_ServerFixture):
 class RunStreamTest(_ServerFixture):
     def populate(self):
         RunRecorder.start('15_update-video-info', db_path=self.db).finish('succeeded')
-        RunRecorder.start('62_add-evocalrank-video', db_path=self.db).finish('failed')
+        RunRecorder.start('99_retired-job', db_path=self.db).finish('failed')
         _insert_running(self.db, 'r' * 32, '51_hourly-video-record-add',
                         datetime.now(timezone.utc).isoformat())
         _insert_running(self.db, 's' * 32, '17_add-member-follower-record',
@@ -435,7 +435,7 @@ class RunStreamTest(_ServerFixture):
         status, headers, body = self.get('/runs')
         self.assertEqual(status, 200)
         self.assertIn('text/html', headers['Content-Type'])
-        for name in ('15_update-video-info', '62_add-evocalrank-video',
+        for name in ('15_update-video-info', '99_retired-job',
                      '51_hourly-video-record-add', '17_add-member-follower-record'):
             self.assertIn(name, body)
 
@@ -446,9 +446,9 @@ class RunStreamTest(_ServerFixture):
         self.assertEqual(payload['count'], 4)
 
     def test_filter_by_script(self):
-        _, payload = self.json_get('/runs?script=62_add-evocalrank-video&format=json')
+        _, payload = self.json_get('/runs?script=99_retired-job&format=json')
         self.assertEqual([r['script_name'] for r in payload['runs']],
-                         ['62_add-evocalrank-video'])
+                         ['99_retired-job'])
 
     def test_filter_by_persisted_status(self):
         _, payload = self.json_get('/runs?status=failed&format=json')
@@ -481,7 +481,7 @@ class RunStreamTest(_ServerFixture):
         self.assertEqual(status, 503)
         self.assertIn('text/plain', headers['Content-Type'])
         self.assertTrue(body.startswith('DEGRADED\n'))
-        self.assertIn('62_add-evocalrank-video failed', body)
+        self.assertIn('99_retired-job failed', body)
         self.assertIn('17_add-member-follower-record stale', body)
 
 

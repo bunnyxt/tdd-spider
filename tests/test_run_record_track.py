@@ -1,6 +1,6 @@
 """
 Tests for the ``runrecord.track`` context manager -- the shared run-record
-lifecycle used by the summary scripts (15_/17_/62_/71_).
+lifecycle used by the summary scripts (15_/17_/71_).
 
 ``track`` runs the same open / attach-logs / close sequence 51_ drives by hand:
 'succeeded' on a clean exit, 'failed' if the body raises, and a row left
@@ -68,10 +68,8 @@ class TrackLifecycleTest(unittest.TestCase):
         self.assertTrue(finished_at)
 
     def test_exit_nonzero_records_failed_and_propagates(self):
-        # 62_ raises SystemExit(1) when the evocalrank fetch fails,
-        # which must still close the run as 'failed', not leave it 'running'.
         with self.assertRaises(SystemExit) as ctx:
-            with track('62_add-evocalrank-video', db_path=self.path):
+            with track('s', db_path=self.path):
                 raise SystemExit(1)
         self.assertEqual(ctx.exception.code, 1)
         self.assertEqual(self._status()[0], 'failed')

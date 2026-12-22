@@ -66,14 +66,6 @@ ps -o pid,comm,args --no-headers -p <pid>
 
 需要让长任务在 SSH 断开后继续运行时，请遵循目标环境的运维流程，并明确保存输出、核实真实 Python PID 和安排停止/恢复步骤；不要依赖模糊的进程名匹配。
 
-## 手动导入 evocalrank
-
-升级时移除 `62_add-evocalrank-video.py` 的每周 cron 和对应的周任务缺跑检查，保留手动导入的运行记录。
-脚本必须显式指定期号。无参数调用会在抓取和写入运行记录前以状态码 2 退出。
-
-应急补录前先核实期号，确认没有其他任务同时导入。例如，`python 62_add-evocalrank-video.py --ranknum 700`
-会将第 700 期直接导入数据库。也可用 `-r` 指定期号。
-
 ## 51 每日日志归档
 
 在北京时间零点后通过独立 cron 运行 `python pack_log_51_daily.py`，补打所有已结束日期，
