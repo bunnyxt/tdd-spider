@@ -44,6 +44,17 @@ See [runtime upgrade notes](docs/postgresql.md#upgrading-from-migration-tooling)
 before removing an old trial configuration. Normal operation no longer requires
 migration control tables, trial manifests or a trial UUID.
 
+## Manual evocalrank import
+
+Remove the weekly cron entry for `62_add-evocalrank-video.py` when upgrading
+and drop its weekly missing-run check. Keep run records for manual imports.
+The script now requires an explicit issue number. A bare invocation exits
+with status 2 before fetching data or writing a run record.
+
+For a one-off recovery, verify the issue number and check for overlapping
+imports first. For example, `python 62_add-evocalrank-video.py --ranknum 700`
+imports issue 700 directly into the database. `-r` is also supported.
+
 ## Daily 51 log archives
 
 Schedule `python pack_log_51_daily.py` independently after midnight in `Asia/Shanghai`.

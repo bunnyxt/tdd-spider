@@ -18,6 +18,7 @@ a bare checkout.
 """
 
 import importlib.util
+import io
 import logging
 import os
 import sys
@@ -278,6 +279,27 @@ class SummaryScriptRunRecordTest(unittest.TestCase):
         log.warning.assert_not_called()
 
     # ----------------------------------------------------------------- 62_ ---
+    def test_62_requires_an_explicit_positive_issue(self):
+        m = _load('62_add-evocalrank-video.py')
+        with mock.patch.object(m, 'add_evocalrank_video') as ingest, \
+             mock.patch.object(m, 'logging_init') as init, \
+             mock.patch('sys.stderr', new_callable=io.StringIO):
+            for argv in ([], ['-r', '0'], ['--ranknum', '-1']):
+                with self.subTest(argv=argv), self.assertRaises(SystemExit) as ctx:
+                    m.main(argv)
+                self.assertEqual(ctx.exception.code, 2)
+            init.assert_not_called()
+            ingest.assert_not_called()
+
+    def test_62_manual_import(self):
+        m = _load('62_add-evocalrank-video.py')
+        for option in ('-r', '--ranknum'):
+            with self.subTest(option=option), \
+                 mock.patch.object(m, 'logging_init'), \
+                 mock.patch.object(m, 'add_evocalrank_video') as ingest:
+                m.main([option, '700'])
+                ingest.assert_called_once_with(700)
+
     def test_62_add_evocalrank_video(self):
         m = _load('62_add-evocalrank-video.py')
         merged = _stat(5, success=5, other_exception=0)

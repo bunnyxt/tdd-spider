@@ -1,5 +1,4 @@
 import argparse
-import datetime
 import logging
 import re
 from service import Service
@@ -13,32 +12,6 @@ script_id = '62'
 script_name = 'add-evocalrank-video'
 script_fullname = fullname(script_id, script_name)
 logger = logging.getLogger(script_id)
-
-
-def calculate_ranknum_from_date() -> int:
-    """
-    Calculate ranknum number based on current date.
-    Reference: week of 2025-12-17 (Monday to Sunday) -> 697
-    """
-    # Reference date: 2025-12-17 (Monday of week 697)
-    reference_date = datetime.date(2025, 12, 17)
-
-    # Get Monday of the reference week
-    reference_monday = reference_date - \
-        datetime.timedelta(days=reference_date.weekday())
-
-    # Get current date and find Monday of current week
-    current_date = datetime.date.today()
-    current_monday = current_date - \
-        datetime.timedelta(days=current_date.weekday())
-
-    # Calculate weeks difference
-    weeks_diff = (current_monday - reference_monday).days // 7
-
-    # Ranknum = 697 + weeks difference
-    ranknum = 697 + weeks_diff
-
-    return ranknum
 
 
 def add_evocalrank_video(ranknum: int):
@@ -160,21 +133,18 @@ def add_evocalrank_video(ranknum: int):
         logger.info(job_stat_merged.get_summary())
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--ranknum', '-r', type=int, required=False,
-                        help='Ranknum number of evocalrank video. If not provided, will be calculated based on current date.')
-    args = parser.parse_args()
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description='Manually import a single evocalrank issue.')
+    parser.add_argument('--ranknum', '-r', type=int, required=True,
+                        help='Issue number to import.')
+    args = parser.parse_args(argv)
+    if args.ranknum < 1:
+        parser.error('--ranknum must be positive')
 
-    if args.ranknum is not None:
-        ranknum = args.ranknum
-    else:
-        ranknum = calculate_ranknum_from_date()
-        logger.info(f'Ranknum not provided, calculated from date: {ranknum}')
-
-    add_evocalrank_video(ranknum)
+    logging_init(file_prefix=script_id)
+    add_evocalrank_video(args.ranknum)
 
 
 if __name__ == '__main__':
-    logging_init(file_prefix=script_id)
     main()
