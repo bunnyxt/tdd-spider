@@ -298,9 +298,15 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.created, [])
 
     def test_parallel_reads_bounded_with_only_consumer_committing(self):
-        for aid in range(40, 48):
-            self.store.send(aid, 'include')
-        barrier = threading.Barrier(4, timeout=5)
+        for workers in (4, 8):
+            with self.subTest(workers=workers):
+                self._check_parallel_reads(workers)
+
+    def _check_parallel_reads(self, workers):
+        store = FakeStore()
+        for aid in range(40, 56):
+            store.send(aid, 'include')
+        barrier = threading.Barrier(workers, timeout=5)
         writers = []
         active = set()
         lock = threading.Lock()
@@ -315,11 +321,11 @@ class RuleTest(unittest.TestCase):
                 active.remove(aid)
             return mock.Mock(commit=lambda: writers.append((aid, threading.get_ident())))
 
-        with mock.patch.object(tm, 'prepare_video', prepare):
-            stats = tm.process_due_batch(None, fetch_workers=4)
-        self.assertEqual(max(peaks), 4)
-        self.assertEqual(stats['created'], 8)
-        self.assertCountEqual(writers, [(aid, threading.get_ident()) for aid in range(40, 48)])
+        with store.patch(), mock.patch.object(tm, 'prepare_video', prepare):
+            stats = tm.process_due_batch(None, fetch_workers=workers)
+        self.assertEqual(max(peaks), workers)
+        self.assertEqual(stats['created'], 16)
+        self.assertCountEqual(writers, [(aid, threading.get_ident()) for aid in range(40, 56)])
 
     def test_parallel_results_recheck_newer_decisions_even_on_failure(self):
         for aid in (30, 31):
@@ -377,7 +383,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.store.status(1), (PENDING, None))
 
     def test_invalid_fetch_limit_rejected_before_queue_access(self):
-        for value in (0, 5, 1.5):
+        for value in (0, 9, 1.5, True):
             with self.assertRaises(ValueError):
                 tm.process_due_batch(None, fetch_workers=value)
 
@@ -400,6 +406,24 @@ class ScriptTest(unittest.TestCase):
             patcher = mock.patch.object(self.script, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_main_matches_cron_budget_and_hard_limit(self):
+        for minutes in (None, 10, 30, 60):
+            with self.subTest(minutes=minutes), mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(self.script, 'consume_video_track_message') as consume:
+                if minutes is not None:
+                    os.environ['TDD_TRACK_INTERVAL_MINUTES'] = str(minutes)
+                self.script.main()
+                period = (minutes or 10) * 60
+                consume.assert_called_once_with(budget_s=period - 60, hard_limit_s=period - 30)
+
+    def test_unknown_schedule_fails_before_consumption(self):
+        for value in ('0', '15', '90', 'bad'):
+            with mock.patch.dict(os.environ, TDD_TRACK_INTERVAL_MINUTES=value), \
+                    mock.patch.object(self.script, 'consume_video_track_message') as consume:
+                with self.assertRaises(ValueError):
+                    self.script.main()
+                consume.assert_not_called()
 
     def run_script(self, batches, *, budget_s=60, poll_s=15):
         clock = [0.0]
