@@ -257,7 +257,7 @@ installed outside this repository; apply them before scheduling `81_`.
   marked `superseded`. Every flip is logged in `tdd_video_log` (attr
   `tracked`); changing the column by hand leaves no log.
 - **Parallel fetches.** Set `TDD_TRACK_FETCH_WORKERS` on the consumer to an
-  integer from 1 to 4. The default of 1 keeps creation serial. Larger values
+  integer from 1 to 8. The default of 1 keeps creation serial. Larger values
   overlap read-only requests for video details, tags and missing member
   profiles across different videos. The single consumer checks for newer
   messages again as each fetch completes and applies the results serially
@@ -285,12 +285,15 @@ installed outside this repository; apply them before scheduling `81_`.
   Either queue can use all the time while the other is empty. After a lock
   timeout the next poll favors the other queue. Live submissions and backfills
   follow the same rules, including the latest-message check across queues.
-- **Schedule.** Run from cron every 10 minutes. Each run lives up to 9 minutes
-  and polls every 15 seconds while idle, so a message is usually applied within
-  seconds; it must end before the next start, which would otherwise find the
-  lock taken and skip. No new video is started in the last minute, and a run
-  still going after 9.5 minutes is aborted (the message in progress stays
-  pending). The run fails when an include was given up, or when a
+- **Schedule.** Set `TDD_TRACK_INTERVAL_MINUTES` to match the cron interval
+  (10 by default, or 30 or 60). Change cron and this variable together.
+  The setting only controls the runtime budget. A longer interval increases
+  the wait for recovery after an early exit. A shorter cron interval than
+  the configured budget can lead to skipped starts while the lock is held.
+  The consumer polls every 15 seconds when idle. It stops starting new
+  creations two minutes before the next scheduled start and finishes polling
+  one minute before it. A hard timeout 30 seconds before the next start
+  leaves the interrupted message pending. The run fails when an include was given up, or when a
   never-tried message has waited more than an hour and the run made no
   progress on first attempts. Retry progress alone cannot clear this alarm.
 - **Run metrics.** Under `track-message`, `registered` counts messages picked up

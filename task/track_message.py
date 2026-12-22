@@ -61,8 +61,8 @@ def process_due_batch(service: Service | None, *, batch_size: int = 200, deadlin
                       fetch_workers: int = 1,
                       create_video: Callable[[int, Service], object] = add_video) -> Counter | None:
     """Take a batch from one queue, borrowing its turn if it has no work."""
-    if type(fetch_workers) is not int or not 1 <= fetch_workers <= 4:
-        raise ValueError('fetch_workers must be between 1 and 4')
+    if type(fetch_workers) is not int or not 1 <= fetch_workers <= 8:
+        raise ValueError('fetch_workers must be between 1 and 8')
     if fetch_workers > 1 and create_video is not add_video:
         raise ValueError('custom create_video requires serial processing')
     messages = read_due_messages(batch_size, retries=prefer_retries)

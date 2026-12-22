@@ -1,14 +1,11 @@
-"""Consume include / untrack track messages (cron every 10 minutes).
+"""Consume include / untrack track messages (cron every 10 minutes by default).
 
 Messages are written by an external ingestion service and only read here; no
 result is written back to it. See task/track_message.py for the rules.
 
-Each run lives up to RUN_BUDGET_S and polls for new messages every
-POLL_INTERVAL_S while idle, so a message is usually applied within seconds and
-the gap between runs stays under a minute. The run must end before the next
-cron start, which would otherwise find the lock taken and skip: no new video is
-started in the last INCLUDE_RESERVE_S (one creation can take several API calls
-with retries), and HARD_LIMIT_S aborts a run that still overruns.
+The consumer polls every POLL_INTERVAL_S while idle. Stop starting new video
+creations two minutes before the next cron start. End polling a minute later,
+with a hard timeout 30 seconds before the next start to release the lock.
 
 A run fails (non-zero exit, failed run record) when an include was given up,
 when a never-tried message has waited longer than BACKLOG_LIMIT_S and the run
@@ -170,7 +167,11 @@ def _consume(budget_s: float, poll_s: float, sleep) -> Counter:
 
 
 def main():
-    consume_video_track_message()
+    minutes = int(os.environ.get('TDD_TRACK_INTERVAL_MINUTES', '10'))
+    if minutes not in (10, 30, 60):
+        raise ValueError('TDD_TRACK_INTERVAL_MINUTES must match a 10, 30 or 60 minute schedule')
+    interval_s = minutes * 60
+    consume_video_track_message(budget_s=interval_s - 60, hard_limit_s=interval_s - 30)
 
 
 if __name__ == '__main__':
