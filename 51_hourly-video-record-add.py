@@ -70,7 +70,7 @@ def get_fetch_workers() -> int:
 def fetch_and_batch_insert_records(
         need_insert_aid_list: list, record_queue: Queue, *,
         job_num: int, fetch_label: str, writer_label: str, logger_name: str,
-        duration_limit_s=60 * 50,
+        duration_limit_s=60 * 40,
         fetched_queue_maxsize: int = 20000,
         update_job_num: int = 10, update_label: str = 'video-update'):
     """
@@ -244,7 +244,7 @@ class VideoRecordAcquisitionJob(Job):
             fetch_label=self.FETCH_LABEL,
             writer_label=self.WRITER_LABEL,
             logger_name='VideoRecordAcquisitionJob',
-            duration_limit_s=60 * 50,  # 50 minutes, caps the 04:00 full scan
+            duration_limit_s=60 * 40,  # 40 minutes, caps the 04:00 full scan
             update_job_num=10, update_label=self.UPDATE_LABEL)
 
         self.failure_counts = {

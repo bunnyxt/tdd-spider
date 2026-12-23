@@ -176,7 +176,7 @@ integer from 1 to 400 to use fewer. The value applies to hourly runs and to the
 In `51_`, a failed batch never blocks confirmed batches from reaching CSV,
 the daily snapshot and analysis. Before downstream processing, keep the earliest
 `added` record per `bvid`, as before; this does not remove database history.
-Write failures, queue drops and videos left unfetched at the 50-minute fetch
+Write failures, queue drops and videos left unfetched at the 40-minute fetch
 limit are counted and reported as a failed run only after all downstream stages
 finish. Each derived-field update still uses its own transaction, and failure of
 one update does not prevent the next. A missing seven-day snapshot skips activity with a warning; malformed rows
