@@ -30,11 +30,6 @@ script_name = 'hourly-video-record-add'
 script_fullname = fullname(script_id, script_name)
 logger = logging.getLogger(script_id)
 
-DEFAULT_FETCH_WORKERS = 400
-# Each fetcher can leave a pooled connection open on both enabled worker hosts.
-# 400 stays below the common soft limit of 1024 open files per process.
-MAX_FETCH_WORKERS = 400
-
 RecordSpeed = namedtuple('RecordSpeed', [
     'start_ts', 'end_ts', 'timespan', 'per_seconds', 'view', 'danmaku', 'reply', 'favorite', 'coin', 'share', 'like'])
 RecordSpeedRatio = namedtuple('RecordSpeedRatio', [
@@ -57,14 +52,6 @@ def get_need_insert_aid_list(time_label):
         aid_list += query_freq_update_video_aids(1)
 
     return aid_list
-
-
-def get_fetch_workers() -> int:
-    """Parallel fetches per run, from TDD_HOURLY_FETCH_WORKERS."""
-    workers = int(os.environ.get('TDD_HOURLY_FETCH_WORKERS', DEFAULT_FETCH_WORKERS))
-    if not 1 <= workers <= MAX_FETCH_WORKERS:
-        raise ValueError(f'TDD_HOURLY_FETCH_WORKERS must be from 1 to {MAX_FETCH_WORKERS}')
-    return workers
 
 
 def fetch_and_batch_insert_records(
@@ -163,8 +150,6 @@ def fetch_and_batch_insert_records(
     update_pool.start()
 
     fetch_stat = fetch_pool.join()
-    # Workers stop at the duration limit without draining the queue.
-    fetch_stat.condition['unfetched'] = aid_queue.qsize()
     # one sentinel per consumer, AFTER all fetch workers finished (FIFO
     # guarantees each sentinel arrives behind every item that worker could take)
     fetched_record_queue.put(None)
@@ -198,10 +183,11 @@ class VideoRecordAcquisitionJob(Job):
     (see git history for process_comprehensive et al., removed here). One aid
     set, one worker pool.
 
-    TDD_HOURLY_FETCH_WORKERS sets the number of parallel fetches for every run.
-    Workers spend nearly all their time waiting on HTTP, so more of them shorten
-    the 04:00 full scan as long as CPU and outbound bandwidth have headroom. A
-    single batch writer keeps up, so no writer parallelism is needed.
+    job_num=400: fetchers spend nearly all their time waiting on HTTP, so more
+    of them shorten the 04:00 full scan and keep it under the 40-min cap. Each
+    can hold a connection to both worker hosts, so stay well below the usual
+    soft limit of 1024 open files. A single batch writer keeps up, so no writer
+    parallelism is needed.
     """
 
     # pool labels, reused as run-record metric scopes
@@ -231,16 +217,14 @@ class VideoRecordAcquisitionJob(Job):
             self.logger.exception('Acquisition failed')
 
     def process(self):
-        fetch_workers = get_fetch_workers()
         need_insert_aid_list = get_need_insert_aid_list(self.time_label)
         self.logger.info(
-            f'{len(need_insert_aid_list)} aid(s) need insert for time label {self.time_label}. '
-            f'Fetch workers: {fetch_workers}.')
+            f'{len(need_insert_aid_list)} aid(s) need insert for time label {self.time_label}.')
 
         (self.fetch_stat, self.writer_stat, self.update_stat,
          self.api_stats) = fetch_and_batch_insert_records(
             need_insert_aid_list, self.record_queue,
-            job_num=fetch_workers,
+            job_num=400,
             fetch_label=self.FETCH_LABEL,
             writer_label=self.WRITER_LABEL,
             logger_name='VideoRecordAcquisitionJob',
@@ -252,16 +236,14 @@ class VideoRecordAcquisitionJob(Job):
             'queue_full_dropped': self.fetch_stat.condition['record_dropped_queue_full'],
             'persisted_success_mismatch': abs(self.writer_stat.condition['persisted']
                                              - self.fetch_stat.condition['success']),
-            'unfetched': self.fetch_stat.condition['unfetched'],
         }
         if any(self.failure_counts.values()):
             self.logger.error(
                 'Video collection results: fetched=%d, persisted=%d, '
-                'db_write_failed=%d, queue_full_dropped=%d, unfetched=%d.',
+                'db_write_failed=%d, queue_full_dropped=%d.',
                 self.fetch_stat.condition['success'], self.writer_stat.condition['persisted'],
                 self.writer_stat.condition['batch_insert_fail'],
-                self.fetch_stat.condition['record_dropped_queue_full'],
-                self.fetch_stat.condition['unfetched'])
+                self.fetch_stat.condition['record_dropped_queue_full'])
 
         self.logger.info('Finish add need insert aid list!')
 
