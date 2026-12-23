@@ -183,13 +183,11 @@ class VideoRecordAcquisitionJob(Job):
     (see git history for process_comprehensive et al., removed here). One aid
     set, one worker pool.
 
-    job_num=300: matches the total concurrency the old split ran (250 c30 + 50
-    c0), which cleared the ~1.09M full scan in ~32 min. The first merged runs at
-    250 were a consistent ~35 min (~558/s) -- outbound (~3Mbps, request headers
-    + ACKs) is near saturation but not fully capped, so the extra 50 workers buy
-    back those ~3 min and, more usefully, headroom under the 40-min cap. A single
-    batch writer still keeps up comfortably (measured ~1000+ rec/s capacity vs
-    the ~560/s network-capped arrival), so no writer parallelism is needed.
+    job_num=400: fetchers spend nearly all their time waiting on HTTP, so more
+    of them shorten the 04:00 full scan and keep it under the 40-min cap. Each
+    can hold a connection to both worker hosts, so stay well below the usual
+    soft limit of 1024 open files. A single batch writer keeps up, so no writer
+    parallelism is needed.
     """
 
     # pool labels, reused as run-record metric scopes
@@ -226,7 +224,7 @@ class VideoRecordAcquisitionJob(Job):
         (self.fetch_stat, self.writer_stat, self.update_stat,
          self.api_stats) = fetch_and_batch_insert_records(
             need_insert_aid_list, self.record_queue,
-            job_num=300,
+            job_num=400,
             fetch_label=self.FETCH_LABEL,
             writer_label=self.WRITER_LABEL,
             logger_name='VideoRecordAcquisitionJob',
