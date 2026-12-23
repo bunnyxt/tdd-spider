@@ -88,7 +88,11 @@ def consume_video_track_message(*, budget_s: float = RUN_BUDGET_S, poll_s: float
 def poll_until(deadline: float, poll_s: float, service: Service, sleep) -> Counter:
     """Register and apply messages until the deadline; sleep while idle."""
     fetch_workers = int(os.environ.get('TDD_TRACK_FETCH_WORKERS', '1'))
-    stats = Counter(fetch_workers=fetch_workers, first_attempts=0, retry_attempts=0,
+    priority = os.environ.get('TDD_TRACK_PRIORITIZE_SCHEDULED', '0')
+    if priority not in ('0', '1'):
+        raise ValueError('TDD_TRACK_PRIORITIZE_SCHEDULED must be 0 or 1')
+    stats = Counter(fetch_workers=fetch_workers, prioritize_scheduled=int(priority),
+                    first_attempts=0, retry_attempts=0,
                     first_ms=0, retry_ms=0, first_progress=0, created=0)
     retry_credit = 0.0
     cutoff = deadline - INCLUDE_RESERVE_S
@@ -98,7 +102,8 @@ def poll_until(deadline: float, poll_s: float, service: Service, sleep) -> Count
         start = time.monotonic()
         prefer_retries = retry_credit >= SLICE_S
         batch = process_due_batch(service, batch_size=BATCH_SIZE, prefer_retries=prefer_retries,
-                                  deadline=cutoff, slice_s=SLICE_S, fetch_workers=fetch_workers)
+                                  deadline=cutoff, slice_s=SLICE_S, fetch_workers=fetch_workers,
+                                  prioritize_scheduled=priority == '1')
         if batch is not None:
             now = time.monotonic()
             elapsed = now - start

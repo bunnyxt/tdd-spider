@@ -38,7 +38,7 @@ class FakeStore:
             self.rows[i] = dict(status=PENDING, attempts=0, result=None, due=0.0, error=None)
         return len(new)
 
-    def read_due(self, limit, *, retries=None):
+    def read_due(self, limit, *, retries=None, prioritize_scheduled=False):
         due = [i for i, r in sorted(self.rows.items()) if r['status'] == PENDING and r['due'] <= self.now
                and (retries is None or (r['attempts'] > 0) == retries)]
         return [TrackMessage(i, *self.messages[i], self.rows[i]['attempts']) for i in due[:limit]]
@@ -298,13 +298,14 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.created, [])
 
     def test_parallel_reads_bounded_with_only_consumer_committing(self):
-        for workers in (4, 8):
+        for workers in (4, 8, 12, 16):
             with self.subTest(workers=workers):
                 self._check_parallel_reads(workers)
 
     def _check_parallel_reads(self, workers):
         store = FakeStore()
-        for aid in range(40, 56):
+        aids = range(40, 40 + workers * 2)
+        for aid in aids:
             store.send(aid, 'include')
         barrier = threading.Barrier(workers, timeout=5)
         writers = []
@@ -324,8 +325,8 @@ class RuleTest(unittest.TestCase):
         with store.patch(), mock.patch.object(tm, 'prepare_video', prepare):
             stats = tm.process_due_batch(None, fetch_workers=workers)
         self.assertEqual(max(peaks), workers)
-        self.assertEqual(stats['created'], 16)
-        self.assertCountEqual(writers, [(aid, threading.get_ident()) for aid in range(40, 56)])
+        self.assertEqual(stats['created'], len(aids))
+        self.assertCountEqual(writers, [(aid, threading.get_ident()) for aid in aids])
 
     def test_parallel_results_recheck_newer_decisions_even_on_failure(self):
         for aid in (30, 31):
@@ -383,7 +384,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.store.status(1), (PENDING, None))
 
     def test_invalid_fetch_limit_rejected_before_queue_access(self):
-        for value in (0, 9, 1.5, True):
+        for value in (0, 17, 1.5, True):
             with self.assertRaises(ValueError):
                 tm.process_due_batch(None, fetch_workers=value)
 
@@ -416,6 +417,26 @@ class ScriptTest(unittest.TestCase):
                 self.script.main()
                 period = (minutes or 10) * 60
                 consume.assert_called_once_with(budget_s=period - 60, hard_limit_s=period - 30)
+
+    def test_priority_setting_reaches_both_queues(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), mock.patch.dict(
+                    os.environ, TDD_TRACK_FETCH_WORKERS='12', TDD_TRACK_PRIORITIZE_SCHEDULED=str(int(enabled))), \
+                    mock.patch.object(self.script, 'register_new_messages', return_value=0), \
+                    mock.patch.object(tm, 'read_due_messages', return_value=[]) as read:
+                stats = self.script.poll_until(0, 15, None, self.fail)
+                self.assertEqual(stats['fetch_workers'], 12)
+                self.assertEqual(stats['prioritize_scheduled'], int(enabled))
+                self.assertEqual(read.call_args_list, [
+                    mock.call(200, retries=retry, prioritize_scheduled=enabled) for retry in (False, True)
+                ])
+
+    def test_invalid_priority_fails_before_polling(self):
+        with mock.patch.dict(os.environ, TDD_TRACK_PRIORITIZE_SCHEDULED='maybe'), \
+                mock.patch.object(self.script, 'register_new_messages') as register:
+            with self.assertRaises(ValueError):
+                self.script.poll_until(0, 15, None, self.fail)
+            register.assert_not_called()
 
     def test_unknown_schedule_fails_before_consumption(self):
         for value in ('0', '15', '90', 'bad'):

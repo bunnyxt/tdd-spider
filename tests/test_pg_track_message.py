@@ -8,6 +8,7 @@ may only INSERT messages (the ingestion writer). Never contacts an HTTP endpoint
 import os
 import threading
 import unittest
+from contextlib import nullcontext
 from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
@@ -162,6 +163,35 @@ class PostgresTrackMessageTest(unittest.TestCase):
         process_due_batch(None, create_video=_unavailable)
         statuses = [r[2] for r in self.process_rows(self.aids)]
         self.assertEqual((statuses.count('applied'), statuses.count('superseded')), (3, 57))
+
+    def test_scheduled_priority_before_limit_and_due_retry_filter(self):
+        aids = [self.mid + 2000 + i for i in range(210)]
+        self.send(*[(aid, 'include') for aid in aids])
+        register_new_messages()
+        rows = read_due_messages(210, retries=False)
+        self.assertEqual([m.aid for m in rows], aids)
+        ids = [m.message_id for m in rows]
+        commit_include_failure(ids[-1], 1, 600, 'later')
+        commit_include_failure(ids[2], 1, 0, 'due')
+        commit_include_failure(ids[-2], 1, 0, 'due')
+        with engine.connection() as conn, conn.transaction():
+            # Local to this connection. Two source associations for one
+            # message must still yield only one entry.
+            conn.execute('CREATE TEMP TABLE tdd_video_track_message_scheduled '
+                         '(message_id bigint) ON COMMIT DROP')
+            conn.execute('INSERT INTO tdd_video_track_message_scheduled '
+                         'SELECT unnest(%s::bigint[])', (ids[200:] + [ids[200]],))
+            with mock.patch.object(engine, 'connection', return_value=nullcontext(conn)):
+                def due(limit, retries=False):
+                    return [m.aid for m in read_due_messages(limit, retries=retries, prioritize_scheduled=True)]
+
+                self.assertEqual(due(1), [aids[200]])
+                self.assertEqual(due(8), aids[200:203] + [aids[0]] + aids[203:206] + [aids[1]])
+                self.assertEqual(due(210), due(8) + aids[206:208] + aids[3:200])
+                self.assertEqual(due(3, retries=True), [aids[-2], aids[2]])
+                self.assertEqual([m.aid for m in read_due_messages(2, retries=False)], aids[:2])
+        commit_include_failure(ids[-1], 4, None, 'finish')
+        self.drain()
 
     def test_due_selection_filters_before_limit_and_counts_unregistered(self):
         retry, waiting, delayed = [a + 1000 for a in self.aids]

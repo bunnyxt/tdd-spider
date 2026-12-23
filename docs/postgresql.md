@@ -257,7 +257,7 @@ installed outside this repository; apply them before scheduling `81_`.
   marked `superseded`. Every flip is logged in `tdd_video_log` (attr
   `tracked`); changing the column by hand leaves no log.
 - **Parallel fetches.** Set `TDD_TRACK_FETCH_WORKERS` on the consumer to an
-  integer from 1 to 8. The default of 1 keeps creation serial. Larger values
+  integer from 1 to 16. The default of 1 keeps creation serial. Larger values
   overlap read-only requests for video details, tags and missing member
   profiles across different videos. The single consumer checks for newer
   messages again as each fetch completes and applies the results serially
@@ -277,14 +277,38 @@ installed outside this repository; apply them before scheduling `81_`.
   If creating a video fails, the consumer retries the message after 10 minutes,
   1 hour and 4 hours, then marks it `failed` and fails the run.
 - **Work sharing.** One consumer selects never-tried messages and due retries
-  separately, in message ID order within each queue, before applying the
-  200-message limit. When both queues have work, the target is three seconds
+  separately before applying the 200-message limit. Each queue defaults to
+  message ID order. When both queues have work, the target is three seconds
   on first attempts for each second on retries. The consumer checks between
   creations after 15 seconds and charges the actual batch duration, including
   slow calls. It lets an in-flight call finish within the run's hard limit.
   Either queue can use all the time while the other is empty. After a lock
-  timeout the next poll favors the other queue. Live submissions and backfills
-  follow the same rules, including the latest-message check across queues.
+  timeout the next poll favors the other queue. The latest-message check
+  always spans both queues and all sources.
+- **Scheduled priority (optional).** To distinguish scheduled submissions
+  from backfills, provide a read-only view named
+  `tdd_video_track_message_scheduled` on the collector's search path.
+  It must expose a `message_id bigint` column containing the IDs of messages
+  from scheduled runs. Use the producer's decision records to determine
+  membership. Grant the collector only `SELECT` on the view. Check access
+  before setting `TDD_TRACK_PRIORITIZE_SCHEDULED=1` on the consumer.
+  A missing or inaccessible view fails the enabled query. The default
+  (`0`) does not reference the view.
+
+  With Gleaner in the same database, run
+  [the optional view installer](../scripts/postgresql/install-scheduled-track-view.sql)
+  once with `psql` variables `checker_schema`, `fetcher_schema` and
+  `collector_role`. Use a view owner that can read the message and source
+  tables. The view matches a decision to the job that produced it. A
+  scheduled request that joined the same job also qualifies. An unrelated
+  request for the same video cannot promote the message.
+
+  Within the selected queue, the consumer takes up to three scheduled
+  messages followed by one other message, repeating in message ID order
+  within each group. It ranks all eligible messages before the batch
+  limit. Unmatched messages stay eligible, and either group can fill the
+  batch when the other runs out. This affects selection at batch boundaries,
+  without interrupting active reads or making retries eligible early.
 - **Schedule.** Set `TDD_TRACK_INTERVAL_MINUTES` to match the cron interval
   (10 by default, or 30 or 60). Change cron and this variable together.
   The setting only controls the runtime budget. A longer interval increases
@@ -297,7 +321,8 @@ installed outside this repository; apply them before scheduling `81_`.
   never-tried message has waited more than an hour and the run made no
   progress on first attempts. Retry progress alone cannot clear this alarm.
 - **Run metrics.** Under `track-message`, `registered` counts messages picked up
-  this run. `fetch_workers` records the configured concurrency.
+  this run. `fetch_workers` records the configured concurrency, and
+  `prioritize_scheduled` records whether scheduled priority was enabled.
   `first_progress` counts messages leaving the never-tried queue,
   including database-only resolutions and messages scheduled for retry.
   `first_attempts` and `retry_attempts` count calls to create a video, each of

@@ -74,14 +74,37 @@ def _register_new_messages(conn: Connection) -> int:
         'ORDER BY m.id ON CONFLICT (message_id) DO NOTHING').rowcount
 
 
-def read_due_messages(limit: int, *, retries: bool | None = None) -> list[TrackMessage]:
-    """Filter before LIMIT so a backlog cannot hide the other queue."""
+_DUE = """
+    SELECT message_id, aid, action, attempts FROM tdd_video_track_message_process
+    WHERE status = 'pending' AND (next_try_at IS NULL OR next_try_at <= now())
+      AND (%s::boolean IS NULL OR (attempts > 0) = %s)
+"""
+
+# Rank all eligible rows before limiting the batch. Use membership rather
+# than a join so duplicate source associations can never duplicate work.
+_SCHEDULED_FIRST = f"""
+    WITH due AS ({_DUE}), classified AS MATERIALIZED (
+        SELECT due.*, EXISTS (
+            SELECT 1 FROM tdd_video_track_message_scheduled s
+            WHERE s.message_id = due.message_id
+        ) AS scheduled
+        FROM due
+    ), ranked AS (
+        SELECT *, row_number() OVER (PARTITION BY scheduled ORDER BY message_id) - 1 AS pos
+        FROM classified
+    )
+    SELECT message_id, aid, action, attempts FROM ranked
+    ORDER BY CASE WHEN scheduled THEN pos / 3 ELSE pos END, scheduled DESC, message_id
+    LIMIT %s
+"""
+
+
+def read_due_messages(limit: int, *, retries: bool | None = None,
+                      prioritize_scheduled: bool = False) -> list[TrackMessage]:
+    """Keep queue selection independent of optional 3:1 scheduled priority."""
+    query = _SCHEDULED_FIRST if prioritize_scheduled else _DUE + ' ORDER BY message_id LIMIT %s'
     with engine.connection() as conn:
-        rows = conn.execute(
-            'SELECT message_id, aid, action, attempts FROM tdd_video_track_message_process '
-            "WHERE status = 'pending' AND (next_try_at IS NULL OR next_try_at <= now()) "
-            'AND (%s::boolean IS NULL OR (attempts > 0) = %s) '
-            'ORDER BY message_id LIMIT %s', (retries, retries, limit)).fetchall()
+        rows = conn.execute(query, (retries, retries, limit)).fetchall()
     return [TrackMessage(*row) for row in rows]
 
 

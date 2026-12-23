@@ -58,17 +58,18 @@ def _count(stats: Counter, resolutions: list[Resolution]) -> None:
 
 def process_due_batch(service: Service | None, *, batch_size: int = 200, deadline: float | None = None,
                       prefer_retries: bool = False, slice_s: float | None = None,
-                      fetch_workers: int = 1,
+                      fetch_workers: int = 1, prioritize_scheduled: bool = False,
                       create_video: Callable[[int, Service], object] = add_video) -> Counter | None:
     """Take a batch from one queue, borrowing its turn if it has no work."""
-    if type(fetch_workers) is not int or not 1 <= fetch_workers <= 8:
-        raise ValueError('fetch_workers must be between 1 and 8')
+    if type(fetch_workers) is not int or not 1 <= fetch_workers <= 16:
+        raise ValueError('fetch_workers must be between 1 and 16')
     if fetch_workers > 1 and create_video is not add_video:
         raise ValueError('custom create_video requires serial processing')
-    messages = read_due_messages(batch_size, retries=prefer_retries)
-    if not messages:
-        messages = read_due_messages(batch_size, retries=not prefer_retries)
-    if not messages:
+    for retries in (prefer_retries, not prefer_retries):
+        messages = read_due_messages(batch_size, retries=retries, prioritize_scheduled=prioritize_scheduled)
+        if messages:
+            break
+    else:
         return None
     stats = Counter(messages=len(messages))
     if messages[0].attempts:
