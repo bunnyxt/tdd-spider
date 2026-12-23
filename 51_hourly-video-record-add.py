@@ -30,6 +30,11 @@ script_name = 'hourly-video-record-add'
 script_fullname = fullname(script_id, script_name)
 logger = logging.getLogger(script_id)
 
+DEFAULT_FETCH_WORKERS = 400
+# Each fetcher can leave a pooled connection open on both enabled worker hosts.
+# 400 stays below the common soft limit of 1024 open files per process.
+MAX_FETCH_WORKERS = 400
+
 RecordSpeed = namedtuple('RecordSpeed', [
     'start_ts', 'end_ts', 'timespan', 'per_seconds', 'view', 'danmaku', 'reply', 'favorite', 'coin', 'share', 'like'])
 RecordSpeedRatio = namedtuple('RecordSpeedRatio', [
@@ -54,10 +59,18 @@ def get_need_insert_aid_list(time_label):
     return aid_list
 
 
+def get_fetch_workers() -> int:
+    """Parallel fetches per run, from TDD_HOURLY_FETCH_WORKERS."""
+    workers = int(os.environ.get('TDD_HOURLY_FETCH_WORKERS', DEFAULT_FETCH_WORKERS))
+    if not 1 <= workers <= MAX_FETCH_WORKERS:
+        raise ValueError(f'TDD_HOURLY_FETCH_WORKERS must be from 1 to {MAX_FETCH_WORKERS}')
+    return workers
+
+
 def fetch_and_batch_insert_records(
         need_insert_aid_list: list, record_queue: Queue, *,
         job_num: int, fetch_label: str, writer_label: str, logger_name: str,
-        duration_limit_s=60 * 40,
+        duration_limit_s=60 * 50,
         fetched_queue_maxsize: int = 20000,
         update_job_num: int = 10, update_label: str = 'video-update'):
     """
@@ -150,6 +163,8 @@ def fetch_and_batch_insert_records(
     update_pool.start()
 
     fetch_stat = fetch_pool.join()
+    # Workers stop at the duration limit without draining the queue.
+    fetch_stat.condition['unfetched'] = aid_queue.qsize()
     # one sentinel per consumer, AFTER all fetch workers finished (FIFO
     # guarantees each sentinel arrives behind every item that worker could take)
     fetched_record_queue.put(None)
@@ -183,13 +198,10 @@ class VideoRecordAcquisitionJob(Job):
     (see git history for process_comprehensive et al., removed here). One aid
     set, one worker pool.
 
-    job_num=300: matches the total concurrency the old split ran (250 c30 + 50
-    c0), which cleared the ~1.09M full scan in ~32 min. The first merged runs at
-    250 were a consistent ~35 min (~558/s) -- outbound (~3Mbps, request headers
-    + ACKs) is near saturation but not fully capped, so the extra 50 workers buy
-    back those ~3 min and, more usefully, headroom under the 40-min cap. A single
-    batch writer still keeps up comfortably (measured ~1000+ rec/s capacity vs
-    the ~560/s network-capped arrival), so no writer parallelism is needed.
+    TDD_HOURLY_FETCH_WORKERS sets the number of parallel fetches for every run.
+    Workers spend nearly all their time waiting on HTTP, so more of them shorten
+    the 04:00 full scan as long as CPU and outbound bandwidth have headroom. A
+    single batch writer keeps up, so no writer parallelism is needed.
     """
 
     # pool labels, reused as run-record metric scopes
@@ -219,18 +231,20 @@ class VideoRecordAcquisitionJob(Job):
             self.logger.exception('Acquisition failed')
 
     def process(self):
+        fetch_workers = get_fetch_workers()
         need_insert_aid_list = get_need_insert_aid_list(self.time_label)
         self.logger.info(
-            f'{len(need_insert_aid_list)} aid(s) need insert for time label {self.time_label}.')
+            f'{len(need_insert_aid_list)} aid(s) need insert for time label {self.time_label}. '
+            f'Fetch workers: {fetch_workers}.')
 
         (self.fetch_stat, self.writer_stat, self.update_stat,
          self.api_stats) = fetch_and_batch_insert_records(
             need_insert_aid_list, self.record_queue,
-            job_num=300,
+            job_num=fetch_workers,
             fetch_label=self.FETCH_LABEL,
             writer_label=self.WRITER_LABEL,
             logger_name='VideoRecordAcquisitionJob',
-            duration_limit_s=60 * 40,  # 40 minutes, caps the 04:00 full scan
+            duration_limit_s=60 * 50,  # 50 minutes, caps the 04:00 full scan
             update_job_num=10, update_label=self.UPDATE_LABEL)
 
         self.failure_counts = {
@@ -238,14 +252,16 @@ class VideoRecordAcquisitionJob(Job):
             'queue_full_dropped': self.fetch_stat.condition['record_dropped_queue_full'],
             'persisted_success_mismatch': abs(self.writer_stat.condition['persisted']
                                              - self.fetch_stat.condition['success']),
+            'unfetched': self.fetch_stat.condition['unfetched'],
         }
         if any(self.failure_counts.values()):
             self.logger.error(
                 'Video collection results: fetched=%d, persisted=%d, '
-                'db_write_failed=%d, queue_full_dropped=%d.',
+                'db_write_failed=%d, queue_full_dropped=%d, unfetched=%d.',
                 self.fetch_stat.condition['success'], self.writer_stat.condition['persisted'],
                 self.writer_stat.condition['batch_insert_fail'],
-                self.fetch_stat.condition['record_dropped_queue_full'])
+                self.fetch_stat.condition['record_dropped_queue_full'],
+                self.fetch_stat.condition['unfetched'])
 
         self.logger.info('Finish add need insert aid list!')
 

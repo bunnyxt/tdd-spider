@@ -75,11 +75,58 @@ class HourlyFailureToleranceTest(unittest.TestCase):
                 "SELECT name,value FROM run_metric WHERE run_id=? AND scope='record-acquisition'",
                 (recorder.run_id,)))
         self.assertEqual(counts, {'db_write_failed': 1.0, 'queue_full_dropped': 0.0,
-                                  'persisted_success_mismatch': 1.0})
+                                  'persisted_success_mismatch': 1.0, 'unfetched': 0.0})
         self.assertEqual([entry.getMessage() for entry in logs.records
                           if entry.getMessage().startswith('Video collection results:')], [
-            'Video collection results: fetched=2, persisted=1, db_write_failed=1, queue_full_dropped=0.',
+            'Video collection results: fetched=2, persisted=1, db_write_failed=1, '
+            'queue_full_dropped=0, unfetched=0.',
         ])
+
+    def test_videos_left_at_the_duration_limit_fail_the_acquisition(self):
+        writer = mock.patch('job.BatchInsertVideoRecordJob.commit_video_records_batch')
+        for limit_s, unfetched in ((60, 0), (0, 3)):
+            with self.subTest(limit_s=limit_s), writer, \
+                    mock.patch.object(s51, 'Service'), \
+                    mock.patch('job.FetchVideoRecordJob.fetch_video_record_via_video_view',
+                               side_effect=lambda aid, service, out_stat: _record(aid)):
+                downstream = Queue()
+                fetch, _, _, _ = s51.fetch_and_batch_insert_records(
+                    [1, 2, 3], downstream, job_num=2, fetch_label='fetch', writer_label='writer',
+                    logger_name='test', duration_limit_s=limit_s, update_job_num=1)
+                self.assertEqual(fetch.condition['unfetched'], unfetched)
+                self.assertEqual(downstream.qsize(), 3 - unfetched)
+
+        fetch = JobStat()
+        fetch.condition['unfetched'] = 3
+        runner = s51.VideoRecordAcquisitionJob('2026-09-13 04:00', Queue())
+        with mock.patch.object(s51, 'get_need_insert_aid_list', return_value=[1, 2, 3]), \
+                mock.patch.object(s51, 'fetch_and_batch_insert_records',
+                                  return_value=(fetch, JobStat(), JobStat(), None)), \
+                self.assertLogs(runner.logger, level='ERROR') as logs:
+            runner.run()
+        self.assertEqual(runner.failure_counts['unfetched'], 3)
+        self.assertIn('unfetched=3', logs.output[0])
+
+    def test_fetch_workers_apply_to_hourly_and_full_scans(self):
+        for time_label in ('04:00', '05:00'):
+            for value, expected in ((None, 400), ('300', 300)):
+                env = {} if value is None else {'TDD_HOURLY_FETCH_WORKERS': value}
+                runner = s51.VideoRecordAcquisitionJob(f'2026-09-13 {time_label}', Queue())
+                with self.subTest(time_label=time_label, value=value), \
+                        mock.patch.dict(os.environ, env), \
+                        mock.patch.object(s51, 'get_need_insert_aid_list', return_value=[1]), \
+                        mock.patch.object(s51, 'fetch_and_batch_insert_records',
+                                          return_value=(JobStat(), JobStat(), JobStat(), None)) as fetch:
+                    if value is None:
+                        os.environ.pop('TDD_HOURLY_FETCH_WORKERS', None)
+                    runner.run()
+                self.assertIsNone(runner.error)
+                self.assertEqual(fetch.call_args.kwargs['job_num'], expected)
+        for value in ('0', '401', 'many'):
+            with self.subTest(value=value), \
+                    mock.patch.dict(os.environ, TDD_HOURLY_FETCH_WORKERS=value), \
+                    self.assertRaises(ValueError):
+                s51.get_fetch_workers()
 
     def test_snapshot_save_failure_is_counted_and_other_stages_finish_before_failure(self):
         records = [_record(1)]

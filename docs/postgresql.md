@@ -169,13 +169,17 @@ valid same-second records. Confirmed batches alone continue to downstream
 processing; manual database repair does not recreate an interrupted run's CSV,
 snapshots or derived analysis.
 
+`51_` fetches with 400 parallel workers. Set `TDD_HOURLY_FETCH_WORKERS` to an
+integer from 1 to 400 to use fewer. The value applies to hourly runs and to the
+04:00 full scan, and is read when a run starts.
+
 In `51_`, a failed batch never blocks confirmed batches from reaching CSV,
 the daily snapshot and analysis. Before downstream processing, keep the earliest
 `added` record per `bvid`, as before; this does not remove database history.
-Write failures and queue drops are counted and reported as a failed run only
-after all downstream stages finish. Each derived-field update still uses its
-own transaction, and failure of one update does not prevent the next.
-A missing seven-day snapshot skips activity with a warning; malformed rows
+Write failures, queue drops and videos left unfetched at the 50-minute fetch
+limit are counted and reported as a failed run only after all downstream stages
+finish. Each derived-field update still uses its own transaction, and failure of
+one update does not prevent the next. A missing seven-day snapshot skips activity with a warning; malformed rows
 are counted and skipped while good rows remain usable. Neither case prevents
 frequency updates or fails the run. A wrong snapshot header fails activity
 without reading its rows or writing activity values; frequency updates still

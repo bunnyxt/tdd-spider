@@ -68,7 +68,7 @@ class FetchVideoRecordJob(Job):
                                  f'{self.aid_queue.qsize()} aid(s) left unfetched.')
                 # surface the cut in the pool summary, not just in a log line:
                 # on the 04:00 full scan this is THE number that says whether we
-                # finished inside the 40-minute window
+                # finished inside the limit
                 self.stat.condition['duration_limit_reached'] += 1
                 break
 
