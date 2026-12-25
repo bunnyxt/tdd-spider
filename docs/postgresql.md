@@ -47,6 +47,29 @@ uncertain commits and any resubmission are manual; no automatic replay or
 resubmission command is provided. Never replay an earlier trial's failure files
 into a new baseline. See [Failed writes](#failed-writes).
 
+## Video detail workers
+
+`get_video_view` uses the **profile** response for creation and metadata
+refresh, including refreshes after statistics errors. The worker in
+`service/workers/video_view_profile/` removes `data.ugc_season` (collection
+details) and `data.pages` (part details) from recognized successful responses.
+It keeps `data.videos` (the number of parts), owner, staff, statistics and
+other fields. HTTP and API errors, unrecognized structures and responses
+with unsafe retained integers pass through unchanged. Consumers must not
+rely on either list being present. Tasks that need the complete upstream
+JSON must use an unfiltered source and retain the body before parsing it
+into a Python `VideoView`.
+
+Use the same source directory for both hosts. For Lambda package `index.js`
+at the ZIP root and use `index.handler`. For Cloud Run functions use the
+directory including `package.json` and select the HTTP target `proxyRequest`.
+Exercise both entry points offline with
+`node --test tests/video_view_profile.test.cjs` on Node.js 22 or 24.
+
+Keep the statistics endpoint `get_video_view_trimmed` on its separate
+`service/workers/video_view/` implementation. It returns only identifiers
+and statistics and cannot populate a video profile.
+
 ## Database writes and data semantics
 
 Application timestamps remain integer Unix seconds. PostgreSQL stores `added`
@@ -66,7 +89,7 @@ override them. Writes use these connection limits without repeating per-transact
 timeout SQL. The former `TDD_DB_*_TIMEOUT_MS` environment overrides are ignored.
 
 Tasks fetch HTTP input before calling named database functions with explicit
-arguments. The full-view endpoint requires the title key and raises `FormatError`
+arguments. The video profile endpoint requires the title key and raises `FormatError`
 when it is missing. Its response contract declares `title: str`, but scalar type
 validation is deferred to a unified response-validation change. Existing key and
 container checks remain; the database still rejects NULL titles. Empty strings
