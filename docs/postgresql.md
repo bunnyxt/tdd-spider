@@ -251,7 +251,6 @@ nothing.
 | `16_` / `17_` member refresh | Members whose every video (as owner or staff) is untracked are skipped. Members without any video are still refreshed. |
 | `18_` member totals | Excluded. A member left without tracked videos gets an all-zero snapshot, as before for unavailable videos. |
 | `member.last_video_aid`, random video pool | Database functions consider tracked videos only. |
-| `41_` | An existing video, tracked or not, is skipped as already present. |
 | `42_`, `71_`, `72_` | Unchanged. |
 
 ### Track messages (`81_`)

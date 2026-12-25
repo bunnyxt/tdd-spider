@@ -1,7 +1,6 @@
 from .FetchMemberFollowerRecordJob import *
 from .BatchInsertMemberFollowerRecordJob import *
 from .AddSprintVideoRecordJob import *
-from .AddVideoJob import *
 from .AddVideoRecordJob import *
 from .BatchInsertVideoRecordJob import *
 from .FetchVideoRecordJob import *

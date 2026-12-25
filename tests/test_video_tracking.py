@@ -80,8 +80,8 @@ class DerivedFieldTest(unittest.TestCase):
 
 class ExistingEntryPointTest(unittest.TestCase):
     def test_add_video_keeps_skipping_an_existing_untracked_video(self):
-        # 41_ calls add_video(). An existing row, tracked or not, is
-        # reported as AlreadyExist and nothing is changed.
+        # An existing row, tracked or not, is reported as AlreadyExist and
+        # nothing is changed.
         from task import task as task_module
         with mock.patch.object(task_module, 'query_video_via_aid', return_value=object()), \
              mock.patch.object(task_module, 'create_video') as create:

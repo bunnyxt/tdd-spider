@@ -26,7 +26,7 @@ from psycopg.rows import dict_row
 from db.values import timestamp, epoch
 from job import FetchMemberFollowerRecordJob,BatchInsertMemberFollowerRecordJob
 from service import CodeError,MemberCard,VideoView,VideoViewOwner,VideoViewStaffItem,VideoViewStat,VideoTags
-from task import add_video,update_video,update_member,commit_video_records_batch,commit_member_follower_records_batch
+from task import AlreadyExistError,add_video,update_video,update_member,commit_video_records_batch,commit_member_follower_records_batch
 from util import a2b
 from util.member_total_stat import aggregate_member_stats
 from util.member_total_stat_writer import write_member_stats
@@ -403,7 +403,7 @@ class PostgresApplicationTest(unittest.TestCase):
         self.assertEqual((daily['vidnum'],daily['viewincr'],daily['viewincrincr']),(2,1300,1300-previous))
         self.assertEqual((daily['newvids'],daily['millvids']),(str(aids[1])+';',str(aids[2])+';'))
 
-    def test_manual_file_import_skips_existing_videos_after_record_append(self):
+    def test_file_record_append_and_repeated_add_keep_the_existing_video(self):
         from test_remaining_script_run_records import _load
 
         file_aid, new_aid = self.aid, self.aid + 1
@@ -412,9 +412,7 @@ class PostgresApplicationTest(unittest.TestCase):
         path = Path(self.directory.name) / 'aids.txt'
         path.write_text(str(file_aid) + '\n')
 
-        add = _load('41_add-video-from-file.py')
-        with mock.patch.object(add, 'Service', return_value=self.service):
-            add.add_video_from_file(str(path))
+        add_video(file_aid, self.service)
         self.assertIsNotNone(query_video_via_aid(file_aid))
         first, = read_rows('SELECT id,added FROM tdd_video_record WHERE aid=%s', (file_aid,))
         self.assertEqual(first['added'], ADDED)
@@ -430,11 +428,12 @@ class PostgresApplicationTest(unittest.TestCase):
         self.assertEqual(read_value('SELECT id FROM tdd_video_record_latest WHERE aid=%s',
                                     (file_aid,)), second['id'])
 
-        # Re-import the existing aid alongside a new one.
-        path.write_text(f'{file_aid}\n{new_aid}\n')
+        # Add the existing aid again, then a new one.
         self.service.get_video_view.reset_mock()
-        with mock.patch.object(add, 'Service', return_value=self.service):
-            add.add_video_from_file(str(path))
+        with self.assertRaises(AlreadyExistError):
+            add_video(file_aid, self.service)
+        self.service.get_video_view.assert_not_called()
+        add_video(new_aid, self.service)
         self.service.get_video_view.assert_called_once_with({'aid': new_aid})
         self.assertIsNotNone(query_video_via_aid(new_aid))
         self.assertEqual(read_value('SELECT count(*) FROM tdd_video_record WHERE aid=%s',
