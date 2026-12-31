@@ -20,7 +20,7 @@ from uuid import uuid4
 from core import MemberFollowerRecord,VideoRecord,NewVideo,NewMember
 from db import TddVideo, TddVideoStaff
 from db.basic import engine
-from db.queries import query_video_via_aid, query_member_via_mid
+from db.queries import query_video_via_aid, query_member_via_mid, query_freq_update_video_aids
 from db.profiles import create_video
 from psycopg.rows import dict_row
 from db.values import timestamp, epoch
@@ -79,13 +79,18 @@ class PostgresApplicationTest(unittest.TestCase):
                          stat=VideoViewStat(aid,view,1,2,3,4,5,0,0,6,0,None,None),attribute=0,forward=None,
                          staff=[VideoViewStaffItem(mid+1,'作\x00曲','staff','')] if staff else None)
 
+    def test_new_video_is_an_hourly_candidate_before_the_first_reclassification(self):
+        add_video(self.aid, self.service)
+        self.assertIn(self.aid, query_freq_update_video_aids(2))
+        self.assertNotIn(self.aid, query_freq_update_video_aids(1))
+
     def test_profile_relationship_log_and_derived_reference_share_one_transaction(self):
         inserted = add_video(self.aid,self.service)
         video = query_video_via_aid(self.aid)
         self.assertIsInstance(inserted,TddVideo)
         self.assertEqual(vars(inserted),vars(video))
         self.assertEqual((video.title,video.desc,video.added),('title','desc\\u0000',ADDED))
-        self.assertEqual((video.code,video.recent,video.freq,video.activity),(0,2,0,0))
+        self.assertEqual((video.code,video.recent,video.freq,video.activity),(0,2,2,0))
         self.assertEqual((video.solo,video.original,video.employed,video.isvc,video.engine),(-1,-1,-1,-1,-1))
         self.assertEqual((video.hasstaff,video.attribute,video.forward),(1,0,None))
         for mid in (self.mid,self.mid+1):

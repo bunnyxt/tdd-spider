@@ -27,11 +27,13 @@ def create_video(video: NewVideo, *, new_members: list[NewMember],
 
 def _create_video(conn: Connection, video: NewVideo, *, new_members: list[NewMember],
                   staff: list[VideoViewStaffItem] | None, first_record: VideoRecord | None) -> TddVideo | None:
+    # The hourly job selects candidates before it recalculates frequency.
+    initial_freq = 2 if video.recent in (1, 2) else 0
     row = conn.execute(
         'INSERT INTO tdd_video '
         '(added,aid,bvid,videos,tid,tname,copyright,pic,title,pubdate,"desc",tags,mid,'
-        'code,attribute,state,forward,hasstaff,isvc,recent) '
-        'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) '
+        'code,attribute,state,forward,hasstaff,isvc,recent,freq) '
+        'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) '
         'ON CONFLICT (aid) DO NOTHING '
         'RETURNING id,added,aid,bvid,videos,tid,tname,copyright,pic,title,pubdate,"desc",tags,mid,'
         'code,attribute,state,forward,hasstaff,solo,original,employed,isvc,engine,freq,activity,recent',
@@ -39,7 +41,7 @@ def _create_video(conn: Connection, video: NewVideo, *, new_members: list[NewMem
          video.tid,clean_text(video.tname),video.copyright,clean_text(video.pic),
          clean_text(video.title),video.pubdate,clean_text(video.desc),clean_text(video.tags),
          video.mid,video.code,video.attribute,video.state,video.forward,video.hasstaff,
-         video.isvc,video.recent)).fetchone()
+         video.isvc,video.recent,initial_freq)).fetchone()
     if row is None:
         return None
     stored_video = TddVideo(**dict(zip(TddVideo.fields,map(epoch,row))))
