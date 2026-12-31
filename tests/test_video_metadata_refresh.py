@@ -272,7 +272,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
                 self.service.get_video_view.return_value = self.video_view._replace(aid=aid,staff=None)
                 self.service.get_video_tags.return_value.tags = [mock.Mock(tag_name=tag)]
                 video = add_video(aid,self.service)
-                self.assertEqual((video.code,video.recent,video.freq,video.activity),(0,2,0,0))
+                self.assertEqual((video.code,video.recent,video.freq,video.activity),(0,2,2,0))
                 self.assertEqual((video.solo,video.original,video.employed,video.engine),(-1,-1,-1,-1))
                 self.assertEqual((video.hasstaff,video.isvc,video.tags),(0,isvc,tag+';'))
                 self.assertEqual(vars(video),vars(_query_video(self.conn,aid)))

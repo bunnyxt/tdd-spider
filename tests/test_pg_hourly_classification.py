@@ -48,15 +48,14 @@ class HourlyClassificationTest(unittest.TestCase):
         _update_video_recent(self.conn, now)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM touched').fetchone()[0], 0)
 
-    def test_freq_matches_legacy_precedence_and_updates_each_changed_row_once(self):
+    def test_freq_respects_recency_and_activity_and_updates_each_changed_row_once(self):
         expected, changes = [], 0
         for activity in (None, -1, 0, 1, 2, 3):
             for recent in (None, -1, 0, 1, 2):
-                # Independently reproduce the three legacy assignments in order.
                 value = 0
                 if activity == 1:
                     value = 1
-                if activity == 2 or recent == 1:
+                if activity == 2 or recent in (1, 2):
                     value = 2
                 for previous in (None, -1, 0, 1, 2, 3):
                     aid = len(expected) + 1
@@ -71,6 +70,17 @@ class HourlyClassificationTest(unittest.TestCase):
         self.conn.execute('TRUNCATE touched')
         _update_video_freq(self.conn)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM touched').fetchone()[0], 0)
+
+    def test_first_day_rows_become_hourly_and_stay_hourly_through_day_seven(self):
+        added = 1800000000
+        self.conn.execute('INSERT INTO tdd_video VALUES (1,%s,2,0,0,true), (2,%s,2,0,0,false)',
+                          (timestamp(added), timestamp(added)))
+        for age, expected in ((3600, 2), (86400, 2), (86401, 2), (7 * 86400, 2), (7 * 86400 + 1, 0)):
+            with self.subTest(age=age):
+                _update_video_recent(self.conn, added + age)
+                _update_video_freq(self.conn)
+                self.assertEqual(self.conn.execute('SELECT aid,freq FROM tdd_video ORDER BY aid').fetchall(),
+                                 [(1, expected), (2, 0)])
 
     def test_untracked_videos_always_get_freq_zero(self):
         rows = [(1, 2, 0, True), (2, 2, 2, False), (3, 1, 1, False), (4, 0, 0, False), (5, 1, 0, True)]

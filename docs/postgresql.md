@@ -121,10 +121,16 @@ same.
 `db.profiles.create_video()` accepts a `NewVideo`, prepared `NewMember` inputs,
 staff relationships and an optional first `VideoRecord`. Creation inputs carry
 no generated IDs. Database-defaulted columns are omitted; business values such
-as `recent=2` remain explicit. All related writes share one transaction, and the
+as `recent=2` and `freq=2` are explicit. All related writes share one transaction, and the
 function returns a separate `TddVideo` snapshot from the stored row only after
 commit. An existing video aid returns `None` before any related writes; the
 task translates that outcome to `AlreadyExistError`.
+
+The hourly job selects candidates before recalculating frequency. Setting
+`freq=2` on creation makes a new video eligible for the next hourly run.
+Tracked, available videos stay on the hourly schedule for the first seven
+days after collection starts (`recent=2` on day one, then `recent=1`).
+After that, activity determines the schedule.
 
 Creation input types follow the API response contracts, which are stricter than
 nullable columns retained for old data. `NewVideo` permits `None` only for

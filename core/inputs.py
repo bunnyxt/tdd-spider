@@ -28,7 +28,7 @@ class NewVideo(NamedTuple):
     hasstaff: int = 0
     isvc: int = -1
     recent: int = 2
-    # solo/original/employed/engine/freq/activity use their database defaults.
+    # solo/original/employed/engine/activity use their database defaults.
 
 
 class NewMember(NamedTuple):

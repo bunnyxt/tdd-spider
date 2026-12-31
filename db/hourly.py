@@ -49,8 +49,9 @@ def update_video_freq() -> None:
 
 
 def _update_video_freq(conn: Connection) -> None:
-    # The final legacy UPDATE wins: recent=1 also overrides activity=1.
-    # An untracked video always has freq 0.
-    desired = 'CASE WHEN NOT tracked THEN 0 WHEN activity = 2 OR recent = 1 THEN 2 WHEN activity = 1 THEN 1 ELSE 0 END'
+    # Both the first day (2) and the rest of the first week (1) take priority over activity.
+    desired = ('CASE WHEN NOT tracked THEN 0 '
+               'WHEN activity = 2 OR recent IN (1, 2) THEN 2 '
+               'WHEN activity = 1 THEN 1 ELSE 0 END')
     conn.execute(f'update tdd_video set freq = {desired} '
                  f'where freq IS DISTINCT FROM ({desired})')
