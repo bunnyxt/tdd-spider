@@ -10,7 +10,7 @@ from service import MemberCard, VideoViewStaffItem
 from task.error import AlreadyExistError, NotExistError
 from task.task import add_video, update_member, update_video
 from profile_support import ProfileConnection
-from test_endpoint_get_video_view import expected_result
+from test_endpoint_get_video_view_profile import expected_result
 
 
 class ProfileWriteOutcomesTest(unittest.TestCase):
@@ -26,7 +26,7 @@ class ProfileWriteOutcomesTest(unittest.TestCase):
         self.service.get_member_card.return_value = self.card
         self.service.get_video_tags.return_value.tags = []
         self.video_view = expected_result()._replace(staff=[])
-        self.service.get_video_view.return_value = self.video_view
+        self.service.get_video_view_profile.return_value = self.video_view
 
     def test_competing_member_insert_after_precheck_does_not_block_video_creation(self):
         def fetch(*args, **kwargs):
@@ -46,7 +46,7 @@ class ProfileWriteOutcomesTest(unittest.TestCase):
         def fetch(*args, **kwargs):
             self.conn.seed(TddVideo(added=1, aid=self.video_view.aid, bvid='old', title='concurrent', code=0))
             return self.video_view
-        self.service.get_video_view.side_effect = fetch
+        self.service.get_video_view_profile.side_effect = fetch
         with self.assertRaises(AlreadyExistError):
             add_video(self.video_view.aid, self.service)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM tdd_video_record').fetchone()[0],0)

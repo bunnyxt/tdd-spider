@@ -29,6 +29,7 @@ from db.track_message import (INCLUDE, UNTRACK, APPLIED, SKIPPED, SUPERSEDED, Re
                               commit_include_failure, commit_resolutions, query_existing_aids,
                               query_latest_message_ids, read_due_messages)
 from service import CodeError, Service
+from service.endpoints.get_video_view_profile import ENDPOINT as VIDEO_VIEW_ENDPOINT
 from util import get_ts_s
 from .error import AlreadyExistError
 from .task import PreparedVideo, add_video, prepare_video
@@ -43,7 +44,6 @@ RETRY_DELAYS_S = (10 * 60, 60 * 60, 4 * 60 * 60)
 # other codes (-403 login, 62004 under review, 5xx), tag or member-card errors
 # from add_video()'s later calls, network - is retried and, after the last
 # retry, marked failed, which fails the run.
-VIDEO_VIEW_ENDPOINT = 'get_video_view'
 UNAVAILABLE_VIDEO_CODES = frozenset({-404, 62002, 62012})
 # Outcomes that move a message out of "never tried": used to tell a slow backlog
 # from a stuck one.

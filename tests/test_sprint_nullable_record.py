@@ -16,15 +16,15 @@ from db import TddSprintVideoRecord
 from db.models import STAT_FIELDS
 from job import AddSprintVideoRecordJob
 from service import Service
-from service.endpoints import get_video_view_trimmed
+from service.endpoints import get_video_view_stats
 from db.sprint import _insert_sprint_video_record, insert_sprint_video_record
 from task import commit_sprint_video_record, fetch_video_record_via_video_view
-from test_endpoint_get_video_view_trimmed import valid_response
+from test_endpoint_get_video_view_stats import valid_response
 from test_ingest import connection
 
 
 def sprint_stat(**values):
-    stat = get_video_view_trimmed.get(lambda *args, **kwargs: valid_response()).stat
+    stat = get_video_view_stats.get(lambda *args, **kwargs: valid_response()).stat
     return {field: values.get(field, getattr(stat, field)) for field in STAT_FIELDS}
 
 
@@ -66,7 +66,7 @@ class SprintNullableRecordTest(unittest.TestCase):
     def test_trimmed_parser_accepts_explicit_null_view(self):
         response = valid_response()
         response['data']['stat']['view'] = None
-        parsed = get_video_view_trimmed.get(lambda *args,**kwargs:response)
+        parsed = get_video_view_stats.get(lambda *args,**kwargs:response)
         self.assertIsNone(parsed.stat.view)
 
     def test_nullable_record_is_appended_without_finished_update(self):

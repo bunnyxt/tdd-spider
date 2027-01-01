@@ -5,7 +5,7 @@ from unittest import mock
 
 from core import VideoRecord
 from job import AddVideoRecordJob, UpdateVideoJob
-from service import CodeError, VideoView
+from service import CodeError, VideoViewProfile
 
 
 class VideoJobWriteFailureTest(unittest.TestCase):
@@ -30,7 +30,7 @@ class VideoJobWriteFailureTest(unittest.TestCase):
             aids.put(aid)
         service = object()
         job = AddVideoRecordJob('test', aids, service)
-        code_error = CodeError('get_video_view', VideoView, {'aid': 7}, {'code': -404}, -404)
+        code_error = CodeError('get_video_view', VideoViewProfile, {'aid': 7}, {'code': -404}, -404)
         record = VideoRecord(123, 8, '1AbCdEfGhJ', 100, 1, 2, 3, 4, 5, 6)
         with mock.patch('job.AddVideoRecordJob.add_video_record_via_video_view',
                         side_effect=[code_error, record]) as add_record, \

@@ -3,9 +3,9 @@ import unittest
 from unittest import mock
 from db import TddVideo,TddVideoStaff,TddMember
 from service import FormatError, ServiceError
-from service.endpoints import get_video_view
+from service.endpoints import get_video_view_profile
 from task.task import update_video
-from test_endpoint_get_video_view import expected_result,valid_response
+from test_endpoint_get_video_view_profile import expected_result,valid_response
 from profile_support import ProfileConnection
 from db.profiles import _query_video, _query_member, _query_staff, update_video_profile
 
@@ -17,7 +17,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         self.conn.patch_task_reads(self)
         self.video_view = expected_result()._replace(bvid='BV1234567890',pic='https://example.test/cover.jpg')
         self.service = mock.Mock()
-        self.service.get_video_view.return_value = self.video_view
+        self.service.get_video_view_profile.return_value = self.video_view
         self.service.get_video_tags.return_value.tags = []
         self.conn.seed(TddMember(added=1,mid=8,name='owner',face='',code=0))
         self.conn.seed(TddMember(added=1,mid=10,name='staff',face='',code=0))
@@ -40,7 +40,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
 
     def use_api_response(self,response):
         response['data'].update(bvid=self.video_view.bvid,pic=self.video_view.pic)
-        self.service.get_video_view.side_effect = lambda params: get_video_view.get(
+        self.service.get_video_view_profile.side_effect = lambda params: get_video_view_profile.get(
             lambda *args,**kwargs:response,params=params)
 
     def test_null_cover_pubdate_owner_and_sorted_tags(self):
@@ -190,7 +190,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
 
     def test_explicit_null_and_literal_escape_are_logged_without_nul(self):
         self.seed(desc='old')
-        self.service.get_video_view.return_value = self.video_view._replace(desc='中\x00文\\u0000',attribute=None)
+        self.service.get_video_view_profile.return_value = self.video_view._replace(desc='中\x00文\\u0000',attribute=None)
         changes = self.refresh()
         self.assertEqual(changes['desc'],('old','中文\\u0000'))
         self.assertEqual(changes['attribute'],('16',None))
@@ -202,7 +202,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         staff = _query_staff(self.conn,self.video_view.aid)
         before = vars(snapshot).copy()
         staff_before = [vars(item).copy() for item in staff]
-        self.service.get_video_view.return_value = self.video_view._replace(
+        self.service.get_video_view_profile.return_value = self.video_view._replace(
             desc=None,staff=[self.video_view.staff[0]._replace(title='new role')])
         with mock.patch('db.profiles._query_video',return_value=snapshot) as read,\
              mock.patch('db.profiles._query_staff',return_value=staff):
@@ -220,7 +220,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         self.seed(title='old')
         snapshot = _query_video(self.conn,self.video_view.aid)
         before = vars(snapshot).copy()
-        self.service.get_video_view.return_value = self.video_view._replace(staff=[])
+        self.service.get_video_view_profile.return_value = self.video_view._replace(staff=[])
         def fail(*args,**kwargs):
             raise RuntimeError('log insert failed')
         with mock.patch('db.profiles._query_video',return_value=snapshot),\
@@ -245,7 +245,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
     def test_new_video_repeated_staff_keeps_first_title_and_commits_video(self):
         from task.task import add_video
         from service import VideoViewStaffItem
-        self.service.get_video_view.return_value = self.video_view._replace(
+        self.service.get_video_view_profile.return_value = self.video_view._replace(
             staff=[VideoViewStaffItem(10,'first','',''),VideoViewStaffItem(10,'second','','')])
         video = add_video(self.video_view.aid,self.service)
         self.assertIsNotNone(video.id)
@@ -269,7 +269,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         from task.task import add_video
         for aid,tag,isvc in ((7,'vocaloid中文曲',2),(9,'other',-1)):
             with self.subTest(tag=tag):
-                self.service.get_video_view.return_value = self.video_view._replace(aid=aid,staff=None)
+                self.service.get_video_view_profile.return_value = self.video_view._replace(aid=aid,staff=None)
                 self.service.get_video_tags.return_value.tags = [mock.Mock(tag_name=tag)]
                 video = add_video(aid,self.service)
                 self.assertEqual((video.code,video.recent,video.freq,video.activity),(0,2,2,0))
@@ -293,7 +293,7 @@ class VideoMetadataRefreshTest(unittest.TestCase):
         self.seed()
         self.conn.seed(TddMember(added=1,mid=11,name='staff',face='',code=0))
         self.conn.seed(TddVideoStaff(added=1,aid=self.video_view.aid,bvid='1234567890',mid=12,title='removed'))
-        self.service.get_video_view.return_value = self.video_view._replace(title='changed',staff=[
+        self.service.get_video_view_profile.return_value = self.video_view._replace(title='changed',staff=[
             VideoViewStaffItem(10,'first-existing','',''),VideoViewStaffItem(10,'second-existing','',''),
             VideoViewStaffItem(11,'first-new','',''),VideoViewStaffItem(11,'second-new','','')])
         with mock.patch('task.task._get_video_tags_str',return_value=''),self.assertLogs('db.profiles',level='WARNING'):

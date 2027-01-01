@@ -49,26 +49,53 @@ into a new baseline. See [Failed writes](#failed-writes).
 
 ## Video detail workers
 
-`get_video_view` uses the **profile** response for creation and metadata
-refresh, including refreshes after statistics errors. The worker in
+Choose the method by the data the caller needs. Existing Python callers
+of `get_video_view` and `get_video_view_trimmed` must migrate to
+`get_video_view_profile` and `get_video_view_stats`, respectively.
+
+| Service method | Mode | Python result | Configuration and metrics key |
+| --- | --- | --- | --- |
+| `get_video_view_profile` | worker or direct | `VideoViewProfile` for creation, first record and metadata refresh | `get_video_view` |
+| `get_video_view_stats` | worker only | `VideoViewStats` with `aid`, `bvid` and `stat` | `get_video_view_trimmed` |
+| `get_video_view_raw` | direct only | Complete upstream JSON body as `bytes` | `get_video_view` (direct URL) |
+
+Keep the existing keys in `endpoints.json`. Error classification and API
+counters use these keys too. The profile worker in
 `service/workers/video_view_profile/` removes `data.ugc_season` (collection
 details) and `data.pages` (part details) from recognized successful responses.
 It keeps `data.videos` (the number of parts), owner, staff, statistics and
 other fields. HTTP and API errors, unrecognized structures and responses
-with unsafe retained integers pass through unchanged. Consumers must not
-rely on either list being present. Tasks that need the complete upstream
-JSON must use an unfiltered source and retain the body before parsing it
-into a Python `VideoView`.
+with unsafe retained integers pass through unchanged. The Python profile
+selects the same fields in both modes, even when the direct response contains
+the lists. Neither list is available on `VideoViewProfile`. Record jobs use
+the separate statistics worker in `service/workers/video_view_stats/`.
 
-Use the same source directory for both hosts. For Lambda package `index.js`
-at the ZIP root and use `index.handler`. For Cloud Run functions use the
-directory including `package.json` and select the HTTP target `proxyRequest`.
+For collection or part details, use a direct service and retain the body
+before extracting fields. The upstream API can itself omit either field.
+
+```python
+import json
+from service import Service
+
+body = Service(mode="direct").get_video_view_raw({"aid": aid})
+payload = json.loads(body)
+if payload["code"] == 0:
+    pages = payload["data"].get("pages")
+    season = payload["data"].get("ugc_season")
+```
+
+Raw requests require the configured HTTP or HTTPS URL for
+`api.bilibili.com/x/web-interface/view`. Worker mode or a different URL
+raises `ValueError` before sending a request. The usual HTTP, rate-limit,
+JSON decoding and retry checks apply. The returned bytes are the decoded
+HTTP entity before JSON reserialization. A nonzero API code remains in the
+body for the caller to handle. Both typed methods raise `CodeError` for it.
+
+Use the same profile source directory for both hosts. For Lambda package
+`index.js` at the ZIP root and use `index.handler`. For Cloud Run functions use
+the directory including `package.json` and select the HTTP target `proxyRequest`.
 Exercise both entry points offline with
 `node --test tests/video_view_profile.test.cjs` on Node.js 22 or 24.
-
-Keep the statistics endpoint `get_video_view_trimmed` on its separate
-`service/workers/video_view/` implementation. It returns only identifiers
-and statistics and cannot populate a video profile.
 
 ## Database writes and data semantics
 

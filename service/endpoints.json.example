@@ -3,8 +3,8 @@
     "direct": "http://api.bilibili.com/x/web-interface/view",
     "workers": [
       {
-        "id": "<worker-id>",
-        "url": "<worker-url>",
+        "id": "<video-view-profile-worker-id>",
+        "url": "<video-view-profile-worker-url>",
         "platform": "<platform>",
         "weight": 1,
         "enabled": true
@@ -18,8 +18,8 @@
     "direct": "invalid://api.bilibili.com/x/web-interface/view",
     "workers": [
       {
-        "id": "<worker-id>",
-        "url": "<worker-url>",
+        "id": "<video-view-stats-worker-id>",
+        "url": "<video-view-stats-worker-url>",
         "platform": "<platform>",
         "weight": 1,
         "enabled": true

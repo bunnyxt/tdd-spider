@@ -1,9 +1,9 @@
 import unittest
 from unittest import mock
 
-from service import (CodeError, FormatError, Service, VideoView, VideoViewOwner,
+from service import (CodeError, FormatError, Service, VideoViewProfile, VideoViewOwner,
                      VideoViewStaffItem, VideoViewStat)
-from service.endpoints import get_video_view
+from service.endpoints import get_video_view_profile
 
 
 def valid_response():
@@ -29,7 +29,7 @@ def valid_response():
 
 
 def expected_result():
-    return VideoView(
+    return VideoViewProfile(
         bvid='BV1', aid=7, videos=1, tid=3, tname='music', copyright=1,
         pic='pic-url', title='title', pubdate=10, ctime=9, desc='desc', state=0,
         duration=60, owner=VideoViewOwner(8, 'owner', 'face-url'),
@@ -38,11 +38,11 @@ def expected_result():
         staff=[VideoViewStaffItem(10, 'producer', 'staff', 'staff-face')])
 
 
-class GetVideoViewEndpointTest(unittest.TestCase):
+class GetVideoViewProfileEndpointTest(unittest.TestCase):
     def test_adapts_a_valid_response_and_passes_request_options(self):
         request = mock.Mock(return_value=valid_response())
 
-        result = get_video_view.get(
+        result = get_video_view_profile.get(
             request, params={'aid': 7}, headers={'X-Test': 'yes'}, retry=2,
             timeout=3.0, colddown_factor=0.0)
 
@@ -59,7 +59,7 @@ class GetVideoViewEndpointTest(unittest.TestCase):
         del response['data']['stat']['vt']
         del response['data']['stat']['vv']
 
-        result = get_video_view.get(lambda *args, **kwargs: response)
+        result = get_video_view_profile.get(lambda *args, **kwargs: response)
 
         self.assertIsNone(result.attribute)
         self.assertIsNone(result.forward)
@@ -73,7 +73,7 @@ class GetVideoViewEndpointTest(unittest.TestCase):
         response = valid_response()
         del response['data']['title']
         with self.assertRaises(FormatError) as raised:
-            get_video_view.get(lambda *args, **kwargs: response, params={'aid': 7})
+            get_video_view_profile.get(lambda *args, **kwargs: response, params={'aid': 7})
         self.assertIn('title', raised.exception.message)
 
     def test_string_titles_are_preserved_including_empty_and_unicode(self):
@@ -81,7 +81,7 @@ class GetVideoViewEndpointTest(unittest.TestCase):
             with self.subTest(title=title):
                 response = valid_response()
                 response['data']['title'] = title
-                result = get_video_view.get(lambda *args, **kwargs: response)
+                result = get_video_view_profile.get(lambda *args, **kwargs: response)
                 self.assertEqual(result, expected_result()._replace(title=title))
 
     def test_presence_tracks_only_optional_scalar_keys(self):
@@ -91,7 +91,7 @@ class GetVideoViewEndpointTest(unittest.TestCase):
                     response = valid_response()
                     response['data'][field] = value
                     del response['data'][other]
-                    result = get_video_view.get(lambda *args, **kwargs: response)
+                    result = get_video_view_profile.get(lambda *args, **kwargs: response)
                     self.assertTrue(getattr(result, 'response_has_' + field))
                     self.assertFalse(getattr(result, 'response_has_' + other))
                     self.assertEqual(getattr(result, field), value)
@@ -100,39 +100,39 @@ class GetVideoViewEndpointTest(unittest.TestCase):
     def test_staff_omission_empty_and_null_remain_distinct(self):
         response = valid_response()
         del response['data']['staff']
-        self.assertIsNone(get_video_view.get(lambda *args, **kwargs: response).staff)
+        self.assertIsNone(get_video_view_profile.get(lambda *args, **kwargs: response).staff)
         response['data']['staff'] = []
-        self.assertEqual(get_video_view.get(lambda *args, **kwargs: response).staff, [])
+        self.assertEqual(get_video_view_profile.get(lambda *args, **kwargs: response).staff, [])
         response['data']['staff'] = None
         with self.assertRaises(FormatError):
-            get_video_view.get(lambda *args, **kwargs: response)
+            get_video_view_profile.get(lambda *args, **kwargs: response)
 
     def test_nonzero_api_code_keeps_the_existing_business_error(self):
         response = valid_response()
         response['code'] = -404
 
         with self.assertRaises(CodeError) as raised:
-            get_video_view.get(lambda *args, **kwargs: response, params={'aid': 7})
+            get_video_view_profile.get(lambda *args, **kwargs: response, params={'aid': 7})
 
         self.assertEqual((raised.exception.endpoint, raised.exception.result_type,
                           raised.exception.code),
-                         ('get_video_view', VideoView, -404))
+                         ('get_video_view', VideoViewProfile, -404))
 
     def test_invalid_shape_keeps_the_existing_format_error(self):
         response = valid_response()
         del response['data']['staff'][0]['face']
 
         with self.assertRaises(FormatError) as raised:
-            get_video_view.get(lambda *args, **kwargs: response, params={'aid': 7})
+            get_video_view_profile.get(lambda *args, **kwargs: response, params={'aid': 7})
 
         self.assertEqual(raised.exception.endpoint, 'get_video_view')
-        self.assertIs(raised.exception.result_type, VideoView)
+        self.assertIs(raised.exception.result_type, VideoViewProfile)
 
     def test_service_public_method_delegates_to_the_adapter(self):
         service = Service(mode='direct', endpoints={})
         service._get = mock.Mock(return_value=valid_response())
 
-        self.assertEqual(service.get_video_view({'aid': 7}), expected_result())
+        self.assertEqual(service.get_video_view_profile({'aid': 7}), expected_result())
         service._get.assert_called_once_with(
             'get_video_view', params={'aid': 7}, headers=None,
             retry=None, timeout=None, colddown_factor=None)

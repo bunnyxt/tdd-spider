@@ -13,8 +13,8 @@ from .worker import WorkerConfigurationError, WorkerSelector
 from .apistat import ApiStatTracker, NullApiStatTracker
 from .ua import UA_LIST
 from .endpoints import (get_member_card, get_member_relation, get_video_tags,
-                        get_video_view, get_video_view_trimmed)
-from .response import MemberCard, MemberRelation, VideoTags, VideoView, VideoViewTrimmed
+                        get_video_view_profile, get_video_view_stats)
+from .response import MemberCard, MemberRelation, VideoTags, VideoViewProfile, VideoViewStats
 import logging
 
 logger = logging.getLogger('Service')
@@ -190,6 +190,18 @@ class Service:
             deadline: Optional[float] = None,
             parser: Optional[Callable[[str], Optional[dict]]] = None
     ) -> dict:
+        parsed, _ = self._get_with_body(
+            endpoint, params=params, headers=headers, retry=retry, timeout=timeout,
+            colddown_factor=colddown_factor, deadline=deadline, parser=parser)
+        return parsed
+
+    def _get_with_body(
+            self, endpoint: str,
+            params: Optional[dict] = None, headers: Optional[dict] = None,
+            retry: Optional[int] = None, timeout: Optional[float] = None, colddown_factor: Optional[float] = None,
+            deadline: Optional[float] = None,
+            parser: Optional[Callable[[str], Optional[dict]]] = None
+    ) -> tuple[dict, bytes]:
         # assemble headers
         # copy, don't alias: the User-Agent set below would otherwise be
         # written into self._headers and reused by every later request
@@ -264,7 +276,7 @@ class Service:
             if retry > 0 and rate_limited_trials == retry:
                 raise RateLimitError(endpoint, last_failure)
             raise ResponseError(endpoint, params or {}, last_failure, retry)
-        return response
+        return response, fetched.body
 
     def _fetch_response(self, request_url, params, headers, timeout, deadline) -> FetchResponse:
         trial_start = time.perf_counter()
@@ -328,41 +340,53 @@ class Service:
             f'content_length={fetched.content_length} deadline_s={fetched.deadline_s} '
             f'error={fetched.error!r} response_body={response_body!r}')
 
-    def get_video_view(
+    def get_video_view_profile(
             self, params: Optional[dict] = None, headers: Optional[dict] = None,
             retry: Optional[int] = None, timeout: Optional[float] = None,
             colddown_factor: Optional[float] = None
-    ) -> VideoView:
-        return get_video_view.get(
+    ) -> VideoViewProfile:
+        """Project direct or worker JSON onto creation and refresh fields.
+
+        Keeps videos and stat. The profile worker may omit data.pages and
+        data.ugc_season. Neither list is exposed by VideoViewProfile.
+        """
+        return get_video_view_profile.get(
             self._get, params=params, headers=headers, retry=retry,
             timeout=timeout, colddown_factor=colddown_factor)
 
-    def get_video_view_trimmed(
+    def get_video_view_stats(
             self, params: Optional[dict] = None, headers: Optional[dict] = None,
             retry: Optional[int] = None, timeout: Optional[float] = None,
             colddown_factor: Optional[float] = None
-    ) -> VideoViewTrimmed:
-        """
-        params: { aid: int }
-        Stat-only variant of get_video_view for record jobs: hits the trimmed
-        video_view worker (service/workers/video_view/), whose ~250B response
-        avoids shipping the 200KB-2.8MB season/UGC bloat of the full view
-        payload. Worker-only: no bilibili API serves the trimmed contract
-        (endpoints.json marks direct as invalid://...); callers needing direct
-        mode should use get_video_view, whose response is a superset. The full
-        view response would parse here too, which is what makes the full-view
-        worker URL a valid drop-in workers entry before the trimmed Lambda is
-        deployed.
-        """
+    ) -> VideoViewStats:
+        """Fetch only aid, bvid and stat for record jobs via the statistics worker."""
         if self._mode != 'worker':
-            logger.critical(f'Endpoint "get_video_view_trimmed" is worker-only '
-                            f'(no direct API serves the trimmed contract), got mode: {self._mode}. '
-                            f'Use get_video_view for direct mode.')
+            logger.critical('get_video_view_stats requires worker mode.')
             raise SystemExit(1)
 
-        return get_video_view_trimmed.get(
+        return get_video_view_stats.get(
             self._get, params=params, headers=headers, retry=retry,
             timeout=timeout, colddown_factor=colddown_factor)
+
+    def get_video_view_raw(
+            self, params: Optional[dict] = None, headers: Optional[dict] = None,
+            retry: Optional[int] = None, timeout: Optional[float] = None,
+            colddown_factor: Optional[float] = None
+    ) -> bytes:
+        """Return the direct upstream JSON body, including any API error envelope.
+
+        Preserve data.pages and data.ugc_season when supplied. Callers must
+        check code before reading data. Never fall back to a worker.
+        """
+        endpoint = get_video_view_profile.ENDPOINT
+        if self._mode != 'direct' or self.endpoints.get(endpoint, {}).get('direct') not in (
+                'https://api.bilibili.com/x/web-interface/view',
+                'http://api.bilibili.com/x/web-interface/view'):
+            raise ValueError('get_video_view_raw requires direct mode and the upstream video view URL')
+        _, body = self._get_with_body(
+            endpoint, params=params, headers=headers, retry=retry,
+            timeout=timeout, colddown_factor=colddown_factor)
+        return body
 
     def get_video_tags(
             self, params: Optional[dict] = None, headers: Optional[dict] = None,

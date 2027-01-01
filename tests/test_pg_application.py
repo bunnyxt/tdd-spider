@@ -25,7 +25,7 @@ from db.profiles import create_video
 from psycopg.rows import dict_row
 from db.values import timestamp, epoch
 from job import FetchMemberFollowerRecordJob,BatchInsertMemberFollowerRecordJob
-from service import CodeError,MemberCard,VideoView,VideoViewOwner,VideoViewStaffItem,VideoViewStat,VideoTags
+from service import CodeError,MemberCard,VideoViewProfile,VideoViewOwner,VideoViewStaffItem,VideoViewStat,VideoViewStats,VideoTags
 from task import AlreadyExistError,add_video,update_video,update_member,commit_video_records_batch,commit_member_follower_records_batch
 from util import a2b
 from util.member_total_stat import aggregate_member_stats
@@ -68,16 +68,20 @@ class PostgresApplicationTest(unittest.TestCase):
         self.service = mock.Mock()
         self.service.get_member_card.side_effect = lambda params,**kwargs: MemberCard(params['mid'],'member','','','sign\x00')
         self.service.get_video_tags.return_value = VideoTags([])
-        self.service.get_video_view.return_value = self.video_view()
+        self.service.get_video_view_profile.return_value = self.video_view()
 
     def video_view(self,aid=None,mid=None,view=10,staff=True,pubdate=100):
         aid = self.aid if aid is None else aid
         mid = self.mid if mid is None else mid
-        return VideoView(bvid='BV'+a2b(aid),aid=aid,videos=1,tid=30,tname='music',copyright=1,
+        return VideoViewProfile(bvid='BV'+a2b(aid),aid=aid,videos=1,tid=30,tname='music',copyright=1,
                          pic='',title='ti\x00tle',pubdate=pubdate,ctime=pubdate,desc='de\x00sc\\u0000',state=0,duration=60,
                          owner=VideoViewOwner(mid,'owner',''),
                          stat=VideoViewStat(aid,view,1,2,3,4,5,0,0,6,0,None,None),attribute=0,forward=None,
                          staff=[VideoViewStaffItem(mid+1,'作\x00曲','staff','')] if staff else None)
+
+    def video_stats(self, aid=None, view=10):
+        profile = self.video_view(aid=aid, view=view)
+        return VideoViewStats(profile.bvid, profile.aid, profile.stat)
 
     def test_new_video_is_an_hourly_candidate_before_the_first_reclassification(self):
         add_video(self.aid, self.service)
@@ -96,7 +100,7 @@ class PostgresApplicationTest(unittest.TestCase):
         for mid in (self.mid,self.mid+1):
             self.assertEqual(query_member_via_mid(mid).last_video_aid,self.aid)
         self.assertEqual(read_value('SELECT added FROM tdd_video_record_latest WHERE aid=%s',(self.aid,)),ADDED)
-        self.service.get_video_view.return_value = self.video_view()._replace(title='changed',state=-4,staff=[])
+        self.service.get_video_view_profile.return_value = self.video_view()._replace(title='changed',state=-4,staff=[])
         with mock.patch('db.profiles.append_video_logs',side_effect=RuntimeError('injected log failure')):
             with self.assertRaisesRegex(RuntimeError,'injected log failure'):
                 update_video(self.aid,self.service)
@@ -118,7 +122,7 @@ class PostgresApplicationTest(unittest.TestCase):
         self.assertEqual(read_staff(self.aid),[])
         for mid in (self.mid,self.mid+1):
             self.assertIsNone(query_member_via_mid(mid).last_video_aid)
-        self.service.get_video_view.return_value = self.video_view()._replace(title='changed')
+        self.service.get_video_view_profile.return_value = self.video_view()._replace(title='changed')
         update_video(self.aid,self.service)
         self.assertEqual(query_member_via_mid(self.mid+1).last_video_aid,self.aid)
         rows = read_rows('SELECT attr,oldval,newval FROM tdd_video_log WHERE aid=%s',(self.aid,))
@@ -209,11 +213,11 @@ class PostgresApplicationTest(unittest.TestCase):
 
     def test_code_403_does_not_invalidate_video_and_optional_keys_do_not_clear(self):
         add_video(self.aid,self.service)
-        self.service.get_video_view.side_effect = CodeError('get_video_view',VideoView,{'aid':self.aid},{},-403)
+        self.service.get_video_view_profile.side_effect = CodeError('get_video_view',VideoViewProfile,{'aid':self.aid},{},-403)
         self.assertEqual(update_video(self.aid,self.service),[])
         self.assertEqual(query_video_via_aid(self.aid).code,0)
-        self.service.get_video_view.side_effect = None
-        self.service.get_video_view.return_value = self.video_view()._replace(staff=None,attribute=None,
+        self.service.get_video_view_profile.side_effect = None
+        self.service.get_video_view_profile.return_value = self.video_view()._replace(staff=None,attribute=None,
             response_has_attribute=False,response_has_forward=False)
         logs = update_video(self.aid,self.service)
         self.assertEqual({row.attr:(row.oldval,row.newval) for row in logs},{'hasstaff':('1','0')})
@@ -226,7 +230,7 @@ class PostgresApplicationTest(unittest.TestCase):
                               title='late profile',pubdate=100,videos=1,tid=30,tname='music',
                               copyright=1,pic='',desc='',tags='',state=0),staff=[],new_members=[])
         self.assertIsNone(query_member_via_mid(self.mid))
-        self.service.get_video_view.return_value = self.video_view(staff=False)._replace(title='late profile')
+        self.service.get_video_view_profile.return_value = self.video_view(staff=False)._replace(title='late profile')
         video_logs = update_video(self.aid,self.service)
         self.assertEqual(query_member_via_mid(self.mid).name,'member')
         self.assertEqual(query_member_via_mid(self.mid).last_video_aid,self.aid)
@@ -237,9 +241,9 @@ class PostgresApplicationTest(unittest.TestCase):
         self.assertEqual(query_member_via_mid(self.mid).sign,'')
 
     def test_same_second_independent_observations_and_bigint_total(self):
-        self.service.get_video_view.return_value = self.video_view(view=2147483647,staff=False)
+        self.service.get_video_view_profile.return_value = self.video_view(view=2147483647,staff=False)
         add_video(self.aid,self.service)
-        self.service.get_video_view.return_value = self.video_view(aid=self.aid+1,view=2147483647,staff=False)
+        self.service.get_video_view_profile.return_value = self.video_view(aid=self.aid+1,view=2147483647,staff=False)
         add_video(self.aid+1,self.service)
         record = VideoRecord(ADDED,self.aid,a2b(self.aid),2147483647,1,2,3,4,5,6)
         first = commit_video_records_batch([record])
@@ -266,11 +270,11 @@ class PostgresApplicationTest(unittest.TestCase):
 
     def test_repeated_staff_and_nullable_sprint_preserve_the_observation(self):
         from job import AddSprintVideoRecordJob
-        self.service.get_video_view.return_value = self.video_view()._replace(staff=[
+        self.service.get_video_view_profile.return_value = self.video_view()._replace(staff=[
             VideoViewStaffItem(self.mid+1,'first','',''),VideoViewStaffItem(self.mid+1,'second','','')])
         add_video(self.aid,self.service)
         self.assertEqual([(item.mid,item.title) for item in read_staff(self.aid)],[(self.mid+1,'first')])
-        self.service.get_video_view.return_value = self.video_view()._replace(title='changed',staff=[
+        self.service.get_video_view_profile.return_value = self.video_view()._replace(title='changed',staff=[
             VideoViewStaffItem(self.mid+1,'first-existing','',''),VideoViewStaffItem(self.mid+1,'second-existing','',''),
             VideoViewStaffItem(self.mid+2,'first-new','',''),VideoViewStaffItem(self.mid+2,'second-new','','')])
         with self.assertLogs('db.profiles',level='WARNING'):
@@ -282,8 +286,7 @@ class PostgresApplicationTest(unittest.TestCase):
         with engine.connection() as conn, conn.transaction():
             conn.execute('INSERT INTO tdd_sprint_video (added,aid,title,created,status) VALUES (%s,%s,%s,%s,%s)',
                                  (timestamp(ADDED),self.aid,'nullable sprint',100,'processing'))
-        nullable_video_view = self.video_view()._replace(stat=self.video_view().stat._replace(view=None))
-        self.service.get_video_view_trimmed.return_value = nullable_video_view
+        self.service.get_video_view_stats.return_value = self.video_stats(view=None)
         queue = Queue()
         queue.put(self.aid)
         job = AddSprintVideoRecordJob('nullable',queue,self.service)
@@ -325,7 +328,7 @@ class PostgresApplicationTest(unittest.TestCase):
             conn.execute('INSERT INTO tdd_sprint_video (added,aid,title,created,status) '
                          'VALUES (%s,%s,%s,%s,%s)',
                          (timestamp(ADDED),self.aid,'atomic sprint',100,'processing'))
-        self.service.get_video_view_trimmed.return_value = self.video_view(view=1000000)
+        self.service.get_video_view_stats.return_value = self.video_stats(view=1000000)
         completed = []
 
         def insert_then_fail(conn, aid, added, stat):
@@ -344,7 +347,7 @@ class PostgresApplicationTest(unittest.TestCase):
             fetched = fetch_video_record_via_video_view(self.aid,self.service)
             commit_sprint_video_record(fetched)
 
-        self.service.get_video_view_trimmed.assert_called_once_with({'aid':self.aid})
+        self.service.get_video_view_stats.assert_called_once_with({'aid':self.aid})
         self.assertEqual(len(completed),1)
         self.assertEqual((completed[0].aid,completed[0].added,completed[0].view),
                          (self.aid,ADDED,1000000))
@@ -383,7 +386,7 @@ class PostgresApplicationTest(unittest.TestCase):
             self.assertEqual((stored.aid,stored.added,stored.view),(aid,added,view))
         queue = Queue()
         queue.put(aids[2])
-        self.service.get_video_view_trimmed.return_value = self.video_view(aid=aids[2],view=1000000)
+        self.service.get_video_view_stats.return_value = self.video_stats(aid=aids[2],view=1000000)
         job = AddSprintVideoRecordJob('sprint',queue,self.service)
         self.addCleanup(job.cleanup)
         with mock.patch('task.task.get_ts_s',return_value=end-3600):
@@ -412,8 +415,8 @@ class PostgresApplicationTest(unittest.TestCase):
         from test_remaining_script_run_records import _load
 
         file_aid, new_aid = self.aid, self.aid + 1
-        self.service.get_video_view.side_effect = lambda params: self.video_view(aid=params['aid'])
-        self.service.get_video_view_trimmed.side_effect = lambda params: self.video_view(aid=params['aid'])
+        self.service.get_video_view_profile.side_effect = lambda params: self.video_view(aid=params['aid'])
+        self.service.get_video_view_stats.side_effect = lambda params: self.video_stats(aid=params['aid'])
         path = Path(self.directory.name) / 'aids.txt'
         path.write_text(str(file_aid) + '\n')
 
@@ -434,12 +437,12 @@ class PostgresApplicationTest(unittest.TestCase):
                                     (file_aid,)), second['id'])
 
         # Add the existing aid again, then a new one.
-        self.service.get_video_view.reset_mock()
+        self.service.get_video_view_profile.reset_mock()
         with self.assertRaises(AlreadyExistError):
             add_video(file_aid, self.service)
-        self.service.get_video_view.assert_not_called()
+        self.service.get_video_view_profile.assert_not_called()
         add_video(new_aid, self.service)
-        self.service.get_video_view.assert_called_once_with({'aid': new_aid})
+        self.service.get_video_view_profile.assert_called_once_with({'aid': new_aid})
         self.assertIsNotNone(query_video_via_aid(new_aid))
         self.assertEqual(read_value('SELECT count(*) FROM tdd_video_record WHERE aid=%s',
                                     (file_aid,)), 2)

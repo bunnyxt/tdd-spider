@@ -22,7 +22,7 @@ from db.basic import engine
 from db.transaction import _check_transaction
 from db.profiles import _update_video_profile, _update_member_profile
 from service import MemberCard
-from test_endpoint_get_video_view import expected_result
+from test_endpoint_get_video_view_profile import expected_result
 from util import a2b
 
 
@@ -122,7 +122,7 @@ class PostgresProfileSerializationTest(unittest.TestCase):
         pid_queue = Queue()
         service = mock.Mock()
         service.get_member_card.return_value = MemberCard(mid,'second','','','replace')
-        service.get_video_view.return_value = self.video_view._replace(
+        service.get_video_view_profile.return_value = self.video_view._replace(
             title='updated',staff=[VideoViewStaffItem(mid,'producer','','')])
         service.get_video_tags.return_value = VideoTags([])
 
@@ -178,7 +178,7 @@ class PostgresProfileSerializationTest(unittest.TestCase):
                 self.assertIsNotNone(executor.submit(create_video,video,staff=[],new_members=[]).result(timeout=10))
             return self.video_view._replace(aid=aid,bvid='BV'+a2b(aid),title='second')
 
-        service.get_video_view.side_effect = fetch_after_competing_insert
+        service.get_video_view_profile.side_effect = fetch_after_competing_insert
         service.get_video_tags.return_value.tags = []
         self.assertIsNone(query_video_via_aid(aid))
         with self.assertRaises(AlreadyExistError):
