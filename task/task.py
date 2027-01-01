@@ -32,11 +32,11 @@ def _stats(stat: VideoViewStat) -> dict[str, int]:
 def fetch_video_record_via_video_view(aid: int, service: Service,
                                      out_stat: dict[str, int] | None = None) -> VideoRecord:
     start = time.perf_counter()
-    video_view_trimmed = service.get_video_view_trimmed({'aid': aid})
+    video_view_stats = service.get_video_view_stats({'aid': aid})
     if out_stat is not None:
         out_stat['http_ms'] = int((time.perf_counter() - start) * 1000)
-    return VideoRecord(added=get_ts_s(), aid=aid, bvid=video_view_trimmed.bvid.removeprefix('BV'),
-                       **_stats(video_view_trimmed.stat))
+    return VideoRecord(added=get_ts_s(), aid=aid, bvid=video_view_stats.bvid.removeprefix('BV'),
+                       **_stats(video_view_stats.stat))
 
 
 
@@ -112,7 +112,7 @@ def prepare_video(aid: int, service: Service, test_exist: bool = True) -> Prepar
     """Read profiles and observations without changing any stored state."""
     if test_exist and query_video_via_aid(aid) is not None:
         raise AlreadyExistError(table='tdd_video',params={'aid':aid})
-    video_view = service.get_video_view({'aid':aid})
+    video_view = service.get_video_view_profile({'aid':aid})
     added = get_ts_s()
     tags = _get_video_tags_str(aid,service)
     staff = video_view.staff or []
@@ -135,7 +135,7 @@ def update_video(aid: int, service: Service) -> list[TddVideoLog]:
     # Fetch can be slow. No database write lock is held while waiting for HTTP.
     code_error, video_view = None, None
     try:
-        video_view = service.get_video_view({'aid':aid})
+        video_view = service.get_video_view_profile({'aid':aid})
     except CodeError as error:
         if error.code == -403:
             # A login failure does not establish that the video is unavailable.

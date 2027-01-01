@@ -1,5 +1,5 @@
 // Trimmed video_view worker: fetches the full view from bilibili, then
-// returns only the fields stat-record jobs consume (see VideoViewTrimmed /
+// returns only the fields stat-record jobs consume (see VideoViewStats /
 // VideoRecord in the spider). Full view responses run 200KB-2.8MB for
 // season/multi-part videos while the record path needs ~250B of it; trimming
 // here keeps that bloat off the spider's constrained inbound link.
@@ -18,9 +18,9 @@ const STAT_KEYS = [
   "now_rank", "his_rank", "like", "dislike", "vt", "vv",
 ];
 
-export const handler = async (event) => {
-  const queryParams = event.queryStringParameters || {};
-  const headers = event.headers || {};
+module.exports = async function (context, req) {
+  const queryParams = req.query || {};
+  const headers = req.headers || {};
 
   const url = new URL(baseUrl.href);
   Object.keys(queryParams).forEach((key) => {
@@ -39,7 +39,8 @@ export const handler = async (event) => {
       parsed = JSON.parse(body);
     } catch {
       // non-JSON upstream body: pass through as-is
-      return { statusCode: response.status, body };
+      context.res = { status: response.status, body };
+      return;
     }
 
     if (
@@ -48,7 +49,8 @@ export const handler = async (event) => {
       typeof parsed.data.stat !== "object" || parsed.data.stat === null
     ) {
       // error responses (deleted/hidden videos etc.) pass through unmodified
-      return { statusCode: response.status, body };
+      context.res = { status: response.status, body };
+      return;
     }
 
     const stat = {};
@@ -56,8 +58,8 @@ export const handler = async (event) => {
       stat[key] = parsed.data.stat[key] ?? null;
     }
 
-    return {
-      statusCode: response.status,
+    context.res = {
+      status: response.status,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         code: parsed.code,
@@ -73,8 +75,8 @@ export const handler = async (event) => {
   } catch (error) {
     console.error("Error occurred while fetching data:", error);
 
-    return {
-      statusCode: 500,
+    context.res = {
+      status: 500,
       body: JSON.stringify({
         message: error.message || "Internal Server Error",
       }),

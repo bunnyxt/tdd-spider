@@ -166,8 +166,8 @@ class WorkerSelectorConfigTest(TestCase):
         self.assertEqual(service._get('view'), {'code': 0})
 
     def test_request_methods_cannot_override_an_instances_mode(self):
-        methods = [Service._get, Service.get_video_view,
-                   Service.get_video_view_trimmed, Service.get_video_tags,
+        methods = [Service._get, Service.get_video_view_profile,
+                   Service.get_video_view_stats, Service.get_video_view_raw, Service.get_video_tags,
                    Service.get_member_card, Service.get_member_relation]
         for method in methods:
             self.assertNotIn('mode', inspect.signature(method).parameters)
@@ -411,10 +411,10 @@ class ServiceWorkerRoutingTest(TestCase):
 
     def test_endpoint_attempt_limits_and_overrides(self):
         url = 'https://only.invalid/'
-        for endpoint, params, default in [
-            ('get_member_card', {'mid': 7}, 5),
-            ('get_video_tags', {'aid': 7}, 5),
-            ('get_video_view', {'aid': 7}, 3),
+        for endpoint, method, params, default in [
+            ('get_member_card', 'get_member_card', {'mid': 7}, 5),
+            ('get_video_tags', 'get_video_tags', {'aid': 7}, 5),
+            ('get_video_view', 'get_video_view_profile', {'aid': 7}, 3),
         ]:
             for config, request, expected in [
                 ({}, {}, default),
@@ -428,7 +428,7 @@ class ServiceWorkerRoutingTest(TestCase):
                     self.assertEqual(service.get_default_retry(), config.get('retry', 3))
                     self.assertEqual(service.get_default_retry(endpoint), config.get('retry', default))
                     with mock.patch('service.Service.time.sleep'), self.assertRaises(ResponseError) as raised:
-                        getattr(service, endpoint)(params, **request)
+                        getattr(service, method)(params, **request)
                     self.assertEqual(raised.exception.trials, expected)
                     self.assertEqual(len(service._session.calls), expected)
 

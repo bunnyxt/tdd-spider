@@ -6,7 +6,7 @@ from service import MemberCard,ServiceError
 from task.task import _prepare_members,add_video,update_member,update_video
 from profile_support import ProfileConnection
 from db.profiles import _query_member
-from test_endpoint_get_video_view import expected_result
+from test_endpoint_get_video_view_profile import expected_result
 
 
 class VideoMemberProfilesTest(unittest.TestCase):
@@ -22,7 +22,7 @@ class VideoMemberProfilesTest(unittest.TestCase):
     def test_member_mid_round_trip_across_int32_boundary(self):
         for mid in (2147483647,2147483648,9000000000000):
             video_view = expected_result()._replace(aid=mid,staff=[])
-            self.service.get_video_view.return_value = video_view._replace(
+            self.service.get_video_view_profile.return_value = video_view._replace(
                 owner=video_view.owner._replace(mid=mid))
             self.service.get_video_tags.return_value.tags = []
             self.service.get_member_card.return_value = MemberCard(mid,'name','','','')
@@ -35,7 +35,7 @@ class VideoMemberProfilesTest(unittest.TestCase):
         video_view = video_view._replace(owner=video_view.owner._replace(mid=10))
         self.conn.seed(TddVideo(added=1,aid=video_view.aid,bvid=video_view.bvid.removeprefix('BV'),
                                mid=10,title='original',code=0,hasstaff=0,tags=''))
-        self.service.get_video_view.return_value = video_view
+        self.service.get_video_view_profile.return_value = video_view
         self.service.get_video_tags.return_value.tags = []
         self.service.get_member_card.side_effect = [ServiceError(),MemberCard(10,'name','','','')]
         with self.assertLogs('task',level='WARNING'):

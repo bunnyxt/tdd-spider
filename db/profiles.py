@@ -3,7 +3,7 @@ import logging
 
 from psycopg import Connection
 from core import NewVideo, NewMember, VideoRecord, NewVideoLog, NewMemberLog
-from service import MemberCard, VideoView, VideoViewStaffItem
+from service import MemberCard, VideoViewProfile, VideoViewStaffItem
 from .models import TddVideo, TddMember, TddVideoLog, TddMemberLog, TddVideoStaff
 from .values import clean_text, database_value, epoch
 from .write import append_video_logs, append_member_logs, append_video_records
@@ -53,7 +53,7 @@ def _create_video(conn: Connection, video: NewVideo, *, new_members: list[NewMem
         append_video_records(conn,[first_record])
     return stored_video
 
-def update_video_profile(aid: int, video_view: VideoView | None, code_error: int | None,
+def update_video_profile(aid: int, video_view: VideoViewProfile | None, code_error: int | None,
                          tags: str | None, members: list[NewMember], added: int) -> list[TddVideoLog] | None:
     """Return change logs (possibly empty), or None when the video is missing."""
     return write(_update_video_profile, aid, video_view, code_error, tags, members, added)
@@ -79,7 +79,7 @@ def _insert_prepared_members(prepared: list[NewMember], conn: Connection) -> Non
         _insert_member(conn,member)
 
 
-def _update_video_profile(conn: Connection, aid: int, video_view: VideoView | None, code_error: int | None,
+def _update_video_profile(conn: Connection, aid: int, video_view: VideoViewProfile | None, code_error: int | None,
                           tags: str | None, members: list[NewMember], added: int) -> list[TddVideoLog] | None:
     logs: list[NewVideoLog] = []
     current = _query_video(conn,aid)

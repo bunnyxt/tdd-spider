@@ -1,8 +1,8 @@
 import unittest
 from unittest import mock
 
-from service import CodeError, FormatError, Service, VideoViewStat, VideoViewTrimmed
-from service.endpoints import get_video_view_trimmed
+from service import CodeError, FormatError, Service, VideoViewStat, VideoViewStats
+from service.endpoints import get_video_view_stats
 
 
 def valid_response():
@@ -19,15 +19,15 @@ def valid_response():
     }
 
 
-class GetVideoViewTrimmedEndpointTest(unittest.TestCase):
+class GetVideoViewStatsEndpointTest(unittest.TestCase):
     def test_adapts_valid_response_and_passes_request_options(self):
         request = mock.Mock(return_value=valid_response())
 
-        result = get_video_view_trimmed.get(
+        result = get_video_view_stats.get(
             request, params={'aid': 7}, headers={'X-Test': 'yes'}, retry=2,
             timeout=3.0, colddown_factor=0.0)
 
-        self.assertEqual(result, VideoViewTrimmed(
+        self.assertEqual(result, VideoViewStats(
             'BV1', 7, VideoViewStat(7, 1, 2, 3, 4, 5, 6, 0, 0, 7, 0, 8, 9)))
         request.assert_called_once_with(
             'get_video_view_trimmed', params={'aid': 7}, headers={'X-Test': 'yes'},
@@ -38,7 +38,7 @@ class GetVideoViewTrimmedEndpointTest(unittest.TestCase):
         del response['data']['stat']['vt']
         del response['data']['stat']['vv']
 
-        result = get_video_view_trimmed.get(lambda *args, **kwargs: response)
+        result = get_video_view_stats.get(lambda *args, **kwargs: response)
 
         self.assertIsNone(result.stat.vt)
         self.assertIsNone(result.stat.vv)
@@ -48,28 +48,28 @@ class GetVideoViewTrimmedEndpointTest(unittest.TestCase):
         response['code'] = -404
 
         with self.assertRaises(CodeError) as raised:
-            get_video_view_trimmed.get(lambda *args, **kwargs: response)
+            get_video_view_stats.get(lambda *args, **kwargs: response)
 
         self.assertEqual((raised.exception.endpoint, raised.exception.result_type,
                           raised.exception.code),
-                         ('get_video_view_trimmed', VideoViewTrimmed, -404))
+                         ('get_video_view_trimmed', VideoViewStats, -404))
 
     def test_invalid_shape_keeps_existing_format_error(self):
         response = valid_response()
         del response['data']['stat']['view']
 
         with self.assertRaises(FormatError) as raised:
-            get_video_view_trimmed.get(lambda *args, **kwargs: response)
+            get_video_view_stats.get(lambda *args, **kwargs: response)
 
         self.assertEqual(raised.exception.endpoint, 'get_video_view_trimmed')
-        self.assertIs(raised.exception.result_type, VideoViewTrimmed)
+        self.assertIs(raised.exception.result_type, VideoViewStats)
 
     def test_direct_mode_remains_rejected_before_request(self):
         service = Service(mode='direct', endpoints={})
         service._get = mock.Mock(return_value=valid_response())
 
         with self.assertRaises(SystemExit):
-            service.get_video_view_trimmed({'aid': 7})
+            service.get_video_view_stats({'aid': 7})
 
         service._get.assert_not_called()
 

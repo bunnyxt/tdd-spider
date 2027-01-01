@@ -1,16 +1,16 @@
 from typing import Callable, Optional
 
 from ..error import CodeError, FormatError
-from ..response import VideoViewStat, VideoViewTrimmed
+from ..response import VideoViewStat, VideoViewStats
 
 ENDPOINT = 'get_video_view_trimmed'
-RESULT_TYPE = VideoViewTrimmed
+RESULT_TYPE = VideoViewStats
 
 
 def get(request: Callable[..., dict], params: Optional[dict] = None,
         headers: Optional[dict] = None, retry: Optional[int] = None,
         timeout: Optional[float] = None,
-        colddown_factor: Optional[float] = None) -> VideoViewTrimmed:
+        colddown_factor: Optional[float] = None) -> VideoViewStats:
     response = request(
         ENDPOINT, params=params, headers=headers, retry=retry, timeout=timeout,
         colddown_factor=colddown_factor)
@@ -36,7 +36,7 @@ def get(request: Callable[..., dict], params: Optional[dict] = None,
         if key not in data['stat']:
             raise FormatError(ENDPOINT, RESULT_TYPE, params, response,
                               f'Response data stat should contain key {key}.')
-    return VideoViewTrimmed(
+    return VideoViewStats(
         bvid=data['bvid'], aid=data['aid'],
         stat=VideoViewStat(
             aid=data['stat']['aid'], view=data['stat']['view'],

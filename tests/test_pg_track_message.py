@@ -19,7 +19,7 @@ from db.basic import engine
 from db.track_message import (FAILED, PENDING, commit_include_failure, read_backlog, read_due_messages,
                               register_new_messages)
 from service import CodeError, MemberCard
-from test_endpoint_get_video_view import expected_result
+from test_endpoint_get_video_view_profile import expected_result
 from task.track_message import process_due_batch
 
 WRITER_DSN = os.environ.get('TDD_PG_TRACK_WRITER_DSN')
@@ -87,7 +87,7 @@ class PostgresTrackMessageTest(unittest.TestCase):
             return view._replace(aid=aid, owner=view.owner._replace(mid=owner),
                                  bvid=f'BV{aid % 10000000000:010d}', staff=[])
 
-        service.get_video_view.side_effect = fetch
+        service.get_video_view_profile.side_effect = fetch
         service.get_video_tags.return_value.tags = []
         service.get_member_card.return_value = MemberCard(owner, 'owner', '', '', '')
         stats = process_due_batch(service, fetch_workers=4)

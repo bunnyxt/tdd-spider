@@ -1,7 +1,7 @@
 from typing import Optional, NamedTuple
 
 __all__ = [
-    'VideoViewOwner', 'VideoViewStat', 'VideoViewStaffItem', 'VideoView', 'VideoViewTrimmed',
+    'VideoViewOwner', 'VideoViewStat', 'VideoViewStaffItem', 'VideoViewProfile', 'VideoViewStats',
     'VideoTag', 'VideoTags',
     'MemberCard',
     'MemberRelation',
@@ -37,7 +37,8 @@ class VideoViewStaffItem(NamedTuple):
     face: str
 
 
-class VideoView(NamedTuple):
+class VideoViewProfile(NamedTuple):
+    """Selected metadata and first-record statistics, excluding pages and ugc_season."""
     bvid: str
     aid: int
     videos: int
@@ -61,11 +62,8 @@ class VideoView(NamedTuple):
     response_has_forward: bool = True
 
 
-# minimal view payload for stat-record jobs: exactly what VideoRecord needs.
-# Served by the trimmed video_view worker (service/workers/video_view/), whose
-# response is a strict subset of the full view -- so the same parser also
-# accepts the full API response (direct mode / full worker).
-class VideoViewTrimmed(NamedTuple):
+class VideoViewStats(NamedTuple):
+    """Identifiers and counters for statistics jobs."""
     bvid: str
     aid: int
     stat: VideoViewStat

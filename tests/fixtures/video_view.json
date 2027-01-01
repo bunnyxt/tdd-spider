@@ -1,0 +1,19 @@
+{
+  "code": 0, "message": "0", "ttl": 1,
+  "data": {
+    "bvid": "BV1", "aid": 7, "videos": 2, "tid": 3, "tname": "music",
+    "copyright": 1, "pic": "pic-url", "title": "title", "pubdate": 10,
+    "ctime": 9, "desc": "desc", "state": 0, "duration": 60,
+    "owner": {"mid": 8, "name": "owner", "face": "face-url"},
+    "stat": {
+      "aid": 7, "view": 1, "danmaku": 2, "reply": 3, "favorite": 4,
+      "coin": 5, "share": 6, "now_rank": 0, "his_rank": 0, "like": 7,
+      "dislike": 0, "vt": 8, "vv": 9
+    },
+    "attribute": 16, "forward": 17,
+    "staff": [{"mid": 10, "title": "producer", "name": "staff", "face": "staff-face"}],
+    "pages": [{"page": 1, "part": "上"}, {"page": 2, "part": "下"}],
+    "ugc_season": {"sections": [{"episodes": [{"aid": 7}, {"aid": 8}]}]},
+    "extra": {"pages": [1]}
+  }
+}

@@ -1,16 +1,16 @@
 from typing import Callable, Optional
 
 from ..error import CodeError, FormatError
-from ..response import VideoView, VideoViewOwner, VideoViewStaffItem, VideoViewStat
+from ..response import VideoViewProfile, VideoViewOwner, VideoViewStaffItem, VideoViewStat
 
 ENDPOINT = 'get_video_view'
-RESULT_TYPE = VideoView
+RESULT_TYPE = VideoViewProfile
 
 
 def get(request: Callable[..., dict], params: Optional[dict] = None,
         headers: Optional[dict] = None, retry: Optional[int] = None,
         timeout: Optional[float] = None,
-        colddown_factor: Optional[float] = None) -> VideoView:
+        colddown_factor: Optional[float] = None) -> VideoViewProfile:
     response = request(
         ENDPOINT, params=params, headers=headers, retry=retry, timeout=timeout,
         colddown_factor=colddown_factor)
@@ -63,7 +63,7 @@ def get(request: Callable[..., dict], params: Optional[dict] = None,
                 mid=staff_item['mid'], title=staff_item['title'],
                 name=staff_item['name'], face=staff_item['face']))
 
-    return VideoView(
+    return VideoViewProfile(
         bvid=data['bvid'], aid=data['aid'], videos=data['videos'], tid=data['tid'],
         tname=data['tname'], copyright=data['copyright'], pic=data['pic'],
         title=data['title'], pubdate=data['pubdate'], ctime=data['ctime'],

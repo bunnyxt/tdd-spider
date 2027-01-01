@@ -121,3 +121,17 @@ for (const invoke of [amazon, google]) {
     assert.equal(fetch.mock.callCount(), 1);
   });
 }
+
+test("profile and statistics workers project the same multi-part collection", async (t) => {
+  const upstream = require("./fixtures/video_view.json");
+  const { handler: stats } = await import("../service/workers/video_view_stats/aws_lambda.mjs");
+  t.mock.method(global, "fetch", async () => Response.json(upstream));
+  const { pages, ugc_season, ...profile } = upstream.data;
+  const { aid, bvid, stat } = profile;
+  for (const invoke of [amazon, google]) {
+    const result = await invoke({ aid: String(aid) }, {});
+    assert.deepEqual(JSON.parse(result.body), { ...upstream, data: profile });
+  }
+  const result = await stats({ queryStringParameters: { aid: String(aid) } });
+  assert.deepEqual(JSON.parse(result.body), { ...upstream, data: { aid, bvid, stat } });
+});
