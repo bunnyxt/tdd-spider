@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { handler, proxyRequest } = require("../service/workers/video_view_profile");
+const { proxyRequest } = require("../service/workers/video_view_profile/gcp_cloud_run");
 
 function view() {
   return {
@@ -29,7 +29,10 @@ async function google(query, headers) {
   return { statusCode: res.statusCode, body: res.body };
 }
 
-const amazon = (query, headers) => handler({ queryStringParameters: query, headers });
+async function amazon(query, headers) {
+  const { handler } = await import("../service/workers/video_view_profile/aws_lambda.mjs");
+  return handler({ queryStringParameters: query, headers });
+}
 
 for (const invoke of [amazon, google]) {
   test(invoke.name + " removes only the two top-level lists, no extra fetch", async (t) => {

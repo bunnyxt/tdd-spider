@@ -34,7 +34,7 @@ The PostgreSQL collector uses Python 3.12 and parameterized SQL.
 
 1. Clone the repository and enter its directory.
 2. Create a virtual environment with `python3.12 -m venv .venv`, then install the locked dependencies with `.venv/bin/python -m pip install -r requirements.txt`.
-3. Copy `conf/conf.ini.example` to `conf/conf.ini` and configure `[db_postgresql]`. Copy `service/endpoints.json.example` to `service/endpoints.json` and configure your HTTP workers.
+3. Copy `conf/conf.ini.example` to `conf/conf.ini` and configure `[db_postgresql]`. Copy `service/endpoints.json.example` to `service/endpoints.json` and configure your [HTTP workers](service/workers/README.md).
 4. Install compatible business tables, partitions and maintenance triggers outside this repository, and grant the collector its business-table and identity-sequence permissions. The application does not create these objects. See [setup](docs/postgresql.md#setup).
 5. Prepare a restricted failure-file directory. Failed writes trigger a best-effort save of their input. Uncertain commits require manual database reconciliation; any resubmission is also manual, with no automatic replay or resubmission command. Never replay an earlier trial's failure files into a new baseline. See [failed writes](docs/postgresql.md#failed-writes).
 
