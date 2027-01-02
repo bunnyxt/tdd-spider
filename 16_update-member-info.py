@@ -20,7 +20,7 @@ def update_member_info():
         service = Service(mode='worker')
 
         # get all mids
-        all_mids: list[int] = query_all_member_mids()
+        all_mids: list[int] = query_all_member_mids(order_by_added=True)
         logger.info(f'Total {len(all_mids)} members got.')
 
         # add latest 1000 mids first

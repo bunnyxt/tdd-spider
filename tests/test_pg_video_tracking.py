@@ -98,6 +98,19 @@ class PostgresVideoTrackingTest(unittest.TestCase):
         self.set_tracked(False, [a[0]])
         self.assertEqual(fixtures(), [a[2], a[3], a[1]])
 
+    def test_member_refresh_orders_eligible_members_by_added_then_mid(self):
+        m = self.mids
+        with engine.connection() as conn:
+            conn.execute("UPDATE tdd_member SET added = added - interval '1 day' "
+                         "WHERE mid = %s", (m[2],))
+
+        def fixtures():
+            return [mid for mid in query_all_member_mids(order_by_added=True) if mid in m]
+
+        self.assertEqual(fixtures(), [m[2], m[0], m[1]])
+        self.set_tracked(False, [self.aids[2]])
+        self.assertEqual(fixtures(), [m[2], m[0]])
+
     def test_activity_change_count_skips_untracked(self):
         a = self.aids
         self.set_tracked(False, [a[0]])

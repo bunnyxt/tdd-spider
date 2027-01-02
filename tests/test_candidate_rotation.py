@@ -70,18 +70,27 @@ class CandidateRotationTest(unittest.TestCase):
         connection = sqlite3.connect(':memory:')
         self.addCleanup(connection.close)
         connection.executescript(
-            'CREATE TABLE tdd_member (mid BIGINT);'
+            'CREATE TABLE tdd_member (mid BIGINT, added BIGINT);'
             'CREATE TABLE tdd_video (aid BIGINT, mid BIGINT, tracked BOOLEAN);'
             'CREATE TABLE tdd_video_staff (aid BIGINT, mid BIGINT);'
             # 1: owner, untracked only -> skipped; 2: owner of a tracked video;
             # 3: staff of a tracked video, owner of an untracked one; 4: staff of
             # an untracked video only -> skipped; 5: no video at all -> kept.
-            'INSERT INTO tdd_member VALUES (5), (4), (3), (2), (1);'
+            'INSERT INTO tdd_member VALUES (5, 1), (4, 3), (3, 2), (2, 2), (1, 3);'
             'INSERT INTO tdd_video VALUES (10, 1, 0), (20, 2, 1), (30, 3, 0), (40, 2, 0);'
             'INSERT INTO tdd_video_staff VALUES (20, 3), (40, 4);')
         connection.create_aggregate('bool_or', 1, _BoolOr)
         with mock.patch.object(queries.engine, 'connection', return_value=connection):
             self.assertEqual(queries.query_all_member_mids(), [5, 3, 2])
+            self.assertEqual(queries.query_all_member_mids(order_by_added=True), [5, 2, 3])
+
+            # Members added in the same second straddle the daily cutoff.
+            # The two newest members (1 and 4) remain ineligible.
+            connection.executemany('INSERT INTO tdd_member VALUES (?, 2)',
+                                   [(mid,) for mid in range(1004, 5, -1)])
+            mids = queries.query_all_member_mids(order_by_added=True)
+        self.assertEqual(mids[:-1000], [5, 2])
+        self.assertEqual(mids[-1000:], [3, *range(6, 1005)])
 
 
 class _BoolOr:

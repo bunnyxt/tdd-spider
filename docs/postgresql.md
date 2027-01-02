@@ -293,10 +293,12 @@ nothing.
 | `member.last_video_aid`, random video pool | Database functions consider tracked videos only. |
 | `42_`, `71_`, `72_` | Unchanged. |
 
-The metadata refresh orders tracked videos by `added` ascending, then by
-`aid` ascending for videos added in the same second. It refreshes the last
-5,000 every day, including unavailable videos. Earlier videos rotate by
-zero-based position modulo seven, starting with Monday.
+The video and member profile jobs order eligible rows by ascending `added`.
+For rows added in the same second, they use ascending `aid` for videos and
+ascending `mid` for members. Each day, `15_` refreshes the last 5,000 tracked
+videos (including unavailable ones) and `16_` refreshes the last 1,000
+eligible members. Earlier rows rotate by zero-based position modulo seven,
+starting with Monday.
 
 ### Track messages (`81_`)
 
