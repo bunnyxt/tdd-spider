@@ -91,9 +91,11 @@ JSON decoding and retry checks apply. The returned bytes are the decoded
 HTTP entity before JSON reserialization. A nonzero API code remains in the
 body for the caller to handle. Both typed methods raise `CodeError` for it.
 
-Use the same profile source directory for both hosts. For Lambda package
-`index.js` at the ZIP root and use `index.handler`. For Cloud Run functions use
-the directory including `package.json` and select the HTTP target `proxyRequest`.
+The [profile worker](../service/workers/video_view_profile/) has separate
+platform packages. For Lambda, place `aws_lambda.mjs` at the ZIP root and
+use `aws_lambda.handler`. To keep an existing `index.handler` setting, name the
+file `index.mjs` in the ZIP. For Cloud Run functions, deploy `gcp_cloud_run/`
+with its `package.json` and select the HTTP target `proxyRequest`.
 Exercise both entry points offline with
 `node --test tests/video_view_profile.test.cjs` on Node.js 22 or 24.
 

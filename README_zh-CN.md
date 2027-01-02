@@ -28,7 +28,7 @@
 
 1. 下载代码，`git clone https://github.com/bunnyxt/tdd-spider.git && cd tdd-spider`。
 2. 运行 `python3.12 -m venv .venv` 创建虚拟环境，再用 `.venv/bin/python -m pip install -r requirements.txt` 安装锁定依赖。
-3. 将 `conf/conf.ini.example` 复制为 `conf/conf.ini`，填写 `[db_postgresql]` 连接配置；将 `service/endpoints.json.example` 复制为 `service/endpoints.json`，配置自己的 HTTP worker。
+3. 将 `conf/conf.ini.example` 复制为 `conf/conf.ini`，填写 `[db_postgresql]` 连接配置；将 `service/endpoints.json.example` 复制为 `service/endpoints.json`，配置自己的 [HTTP Worker](service/workers/README.md)。
 4. 在仓库外安装兼容的业务表、分区、维护 trigger，并授予采集角色所需的业务表和 identity sequence 权限；应用不会创建这些对象。详见 [基础配置](docs/postgresql.md#setup)。
 5. 准备受限的失败留档目录；写入失败后会尽力保存输入。提交状态不确定时必须先人工核对数据库，任何重新提交也由人工处理，没有自动重放或重新提交命令。旧试跑轮次的失败文件不得回放到新基线。详见 [失败留档与人工核对](docs/postgresql.md#failed-writes)。
 

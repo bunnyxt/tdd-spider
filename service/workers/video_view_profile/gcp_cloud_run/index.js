@@ -60,8 +60,6 @@ async function view(query, headers) {
   }
 }
 
-exports.handler = async (event) => view(event.queryStringParameters, event.headers);
-
 exports.proxyRequest = async (req, res) => {
   const { statusCode, body } = await view(req.query, req.headers);
   res.status(statusCode).type("text/plain").send(body);
