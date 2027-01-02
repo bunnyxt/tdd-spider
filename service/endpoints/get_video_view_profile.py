@@ -3,7 +3,7 @@ from typing import Callable, Optional
 from ..error import CodeError, FormatError
 from ..response import VideoViewProfile, VideoViewOwner, VideoViewStaffItem, VideoViewStat
 
-ENDPOINT = 'get_video_view'
+ENDPOINT = 'get_video_view_profile'
 RESULT_TYPE = VideoViewProfile
 
 

@@ -1,4 +1,4 @@
-// get_video_view returns profile data for creation and refresh. This worker
+// get_video_view_profile returns profile data for creation and refresh. This worker
 // can omit data.ugc_season and data.pages. It is not a raw response archive.
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 

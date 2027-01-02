@@ -48,7 +48,7 @@ class GetVideoViewProfileEndpointTest(unittest.TestCase):
 
         self.assertEqual(result, expected_result())
         request.assert_called_once_with(
-            'get_video_view', params={'aid': 7}, headers={'X-Test': 'yes'},
+            'get_video_view_profile', params={'aid': 7}, headers={'X-Test': 'yes'},
             retry=2, timeout=3.0, colddown_factor=0.0)
 
     def test_missing_optional_values_leave_none_and_no_staff(self):
@@ -116,7 +116,7 @@ class GetVideoViewProfileEndpointTest(unittest.TestCase):
 
         self.assertEqual((raised.exception.endpoint, raised.exception.result_type,
                           raised.exception.code),
-                         ('get_video_view', VideoViewProfile, -404))
+                         ('get_video_view_profile', VideoViewProfile, -404))
 
     def test_invalid_shape_keeps_the_existing_format_error(self):
         response = valid_response()
@@ -125,7 +125,7 @@ class GetVideoViewProfileEndpointTest(unittest.TestCase):
         with self.assertRaises(FormatError) as raised:
             get_video_view_profile.get(lambda *args, **kwargs: response, params={'aid': 7})
 
-        self.assertEqual(raised.exception.endpoint, 'get_video_view')
+        self.assertEqual(raised.exception.endpoint, 'get_video_view_profile')
         self.assertIs(raised.exception.result_type, VideoViewProfile)
 
     def test_service_public_method_delegates_to_the_adapter(self):
@@ -134,7 +134,7 @@ class GetVideoViewProfileEndpointTest(unittest.TestCase):
 
         self.assertEqual(service.get_video_view_profile({'aid': 7}), expected_result())
         service._get.assert_called_once_with(
-            'get_video_view', params={'aid': 7}, headers=None,
+            'get_video_view_profile', params={'aid': 7}, headers=None,
             retry=None, timeout=None, colddown_factor=None)
 
 

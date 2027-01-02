@@ -26,7 +26,7 @@ WRITER_DSN = os.environ.get('TDD_PG_TRACK_WRITER_DSN')
 
 
 def _unavailable(aid, service):
-    raise CodeError('get_video_view', dict, {'aid': aid}, {'code': -404}, -404)
+    raise CodeError('get_video_view_profile', dict, {'aid': aid}, {'code': -404}, -404)
 
 
 @unittest.skipUnless(os.environ.get('TDD_PG_INTEGRATION') == '1' and WRITER_DSN,

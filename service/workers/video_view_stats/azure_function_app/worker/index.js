@@ -5,7 +5,7 @@
 // here keeps that bloat off the spider's constrained inbound link.
 //
 // NOT a transparent proxy (unlike workers/template/aws_lambda.mjs) -- this is
-// a distinct endpoint contract, registered as get_video_view_trimmed. Error
+// a distinct endpoint contract, registered as get_video_view_stats. Error
 // semantics ARE transparent: non-0 code or unexpected shape returns the
 // upstream body unmodified, so the spider's CodeError handling is identical
 // on both endpoints.

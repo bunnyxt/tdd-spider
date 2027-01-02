@@ -414,7 +414,7 @@ class ServiceWorkerRoutingTest(TestCase):
         for endpoint, method, params, default in [
             ('get_member_card', 'get_member_card', {'mid': 7}, 5),
             ('get_video_tags', 'get_video_tags', {'aid': 7}, 5),
-            ('get_video_view', 'get_video_view_profile', {'aid': 7}, 3),
+            ('get_video_view_profile', 'get_video_view_profile', {'aid': 7}, 3),
         ]:
             for config, request, expected in [
                 ({}, {}, default),
