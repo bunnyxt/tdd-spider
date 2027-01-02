@@ -296,9 +296,7 @@ nothing.
 The metadata refresh orders tracked videos by `added` ascending, then by
 `aid` ascending for videos added in the same second. It refreshes the last
 5,000 every day, including unavailable videos. Earlier videos rotate by
-zero-based position modulo seven, starting with Monday. The statistics job
-orders each scan by `aid` ascending and keeps the hourly tier ahead of the
-four-hour tier when both run.
+zero-based position modulo seven, starting with Monday.
 
 ### Track messages (`81_`)
 
