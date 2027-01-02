@@ -46,12 +46,12 @@ class DimensionTest(unittest.TestCase):
     def test_endpoints_and_workers_do_not_share_counters(self):
         t = ApiStatTracker(clock=FakeClock())
         t.record('get_member_card', 'card-aws', 1, 'code_-352')
-        t.record('get_video_view_trimmed', 'vv-aws', 1, 'http_412')
-        t.record('get_video_view_trimmed', 'vv-gcp', 1, 'ok')
+        t.record('get_video_view_stats', 'vv-aws', 1, 'http_412')
+        t.record('get_video_view_stats', 'vv-gcp', 1, 'ok')
         rows = {(r['scope'], r['name']): r['value'] for r in t.totals()}
         self.assertEqual(rows['api:get_member_card:card-aws', 't1:code_-352'], 1.0)
-        self.assertEqual(rows['api:get_video_view_trimmed:vv-aws', 't1:http_412'], 1.0)
-        self.assertEqual(rows['api:get_video_view_trimmed:vv-gcp', 't1:ok'], 1.0)
+        self.assertEqual(rows['api:get_video_view_stats:vv-aws', 't1:http_412'], 1.0)
+        self.assertEqual(rows['api:get_video_view_stats:vv-gcp', 't1:ok'], 1.0)
 
     def test_every_outcome_kind_stays_distinct(self):
         t = ApiStatTracker(clock=FakeClock())
@@ -205,9 +205,9 @@ class CostTest(unittest.TestCase):
         try:
             for _ in range(120):
                 for _ in range(2500):
-                    t.record('get_video_view_trimmed', 'vv-aws', 1, 'ok')
+                    t.record('get_video_view_stats', 'vv-aws', 1, 'ok')
                 for _ in range(200):
-                    t.record('get_video_view_trimmed', 'vv-aws', 1, 'http_412')
+                    t.record('get_video_view_stats', 'vv-aws', 1, 'http_412')
                 clock.advance(5.0)
             report_lines = report(t)
         finally:

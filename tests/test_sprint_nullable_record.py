@@ -51,7 +51,7 @@ class SprintNullableRecordTest(unittest.TestCase):
                         mock.patch('db.transaction._save_failure') as save:
                     fetched = fetch_video_record_via_video_view(10, service)
                     record = commit_sprint_video_record(fetched)
-                request.assert_called_once_with('get_video_view_trimmed', params={'aid': 10},
+                request.assert_called_once_with('get_video_view_stats', params={'aid': 10},
                                                 headers=None, retry=None, timeout=None,
                                                 colddown_factor=None)
                 self.assertEqual(cursors[0].executemany.call_args.args[1], [(

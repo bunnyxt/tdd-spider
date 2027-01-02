@@ -30,7 +30,7 @@ class GetVideoViewStatsEndpointTest(unittest.TestCase):
         self.assertEqual(result, VideoViewStats(
             'BV1', 7, VideoViewStat(7, 1, 2, 3, 4, 5, 6, 0, 0, 7, 0, 8, 9)))
         request.assert_called_once_with(
-            'get_video_view_trimmed', params={'aid': 7}, headers={'X-Test': 'yes'},
+            'get_video_view_stats', params={'aid': 7}, headers={'X-Test': 'yes'},
             retry=2, timeout=3.0, colddown_factor=0.0)
 
     def test_optional_stat_values_are_none_when_absent(self):
@@ -52,7 +52,7 @@ class GetVideoViewStatsEndpointTest(unittest.TestCase):
 
         self.assertEqual((raised.exception.endpoint, raised.exception.result_type,
                           raised.exception.code),
-                         ('get_video_view_trimmed', VideoViewStats, -404))
+                         ('get_video_view_stats', VideoViewStats, -404))
 
     def test_invalid_shape_keeps_existing_format_error(self):
         response = valid_response()
@@ -61,7 +61,7 @@ class GetVideoViewStatsEndpointTest(unittest.TestCase):
         with self.assertRaises(FormatError) as raised:
             get_video_view_stats.get(lambda *args, **kwargs: response)
 
-        self.assertEqual(raised.exception.endpoint, 'get_video_view_trimmed')
+        self.assertEqual(raised.exception.endpoint, 'get_video_view_stats')
         self.assertIs(raised.exception.result_type, VideoViewStats)
 
     def test_direct_mode_remains_rejected_before_request(self):

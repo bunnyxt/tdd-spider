@@ -213,7 +213,7 @@ class PostgresApplicationTest(unittest.TestCase):
 
     def test_code_403_does_not_invalidate_video_and_optional_keys_do_not_clear(self):
         add_video(self.aid,self.service)
-        self.service.get_video_view_profile.side_effect = CodeError('get_video_view',VideoViewProfile,{'aid':self.aid},{},-403)
+        self.service.get_video_view_profile.side_effect = CodeError('get_video_view_profile',VideoViewProfile,{'aid':self.aid},{},-403)
         self.assertEqual(update_video(self.aid,self.service),[])
         self.assertEqual(query_video_via_aid(self.aid).code,0)
         self.service.get_video_view_profile.side_effect = None

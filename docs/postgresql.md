@@ -55,12 +55,17 @@ of `get_video_view` and `get_video_view_trimmed` must migrate to
 
 | Service method | Mode | Python result | Configuration and metrics key |
 | --- | --- | --- | --- |
-| `get_video_view_profile` | worker or direct | `VideoViewProfile` for creation, first record and metadata refresh | `get_video_view` |
-| `get_video_view_stats` | worker only | `VideoViewStats` with `aid`, `bvid` and `stat` | `get_video_view_trimmed` |
-| `get_video_view_raw` | direct only | Complete upstream JSON body as `bytes` | `get_video_view` (direct URL) |
+| `get_video_view_profile` | worker or direct | `VideoViewProfile` for creation, first record and metadata refresh | `get_video_view_profile` |
+| `get_video_view_stats` | worker only | `VideoViewStats` with `aid`, `bvid` and `stat` | `get_video_view_stats` |
+| `get_video_view_raw` | direct only | Complete upstream JSON body as `bytes` | `get_video_view_profile` (direct URL) |
 
-Keep the existing keys in `endpoints.json`. Error classification and API
-counters use these keys too. The profile worker in
+Rename the corresponding keys in `service/endpoints.json` when upgrading.
+For a rolling upgrade, add the new keys alongside the old ones before
+updating callers, then remove the old keys once all callers have switched.
+Error reports and new API counters use the new keys. Historical counters
+retain their original keys.
+
+The profile worker in
 `service/workers/video_view_profile/` removes `data.ugc_season` (collection
 details) and `data.pages` (part details) from recognized successful responses.
 It keeps `data.videos` (the number of parts), owner, staff, statistics and

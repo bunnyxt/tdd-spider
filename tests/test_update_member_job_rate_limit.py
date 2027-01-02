@@ -53,7 +53,7 @@ class FetchJobRateLimitTest(TestCase):
         job.stat = JobStat()
         job.logger = logging.getLogger('test.FetchVideoRecordJob')
 
-        limited = RateLimitError('get_video_view_trimmed', 'http_412')
+        limited = RateLimitError('get_video_view_stats', 'http_412')
         with mock.patch('job.FetchVideoRecordJob.fetch_video_record_via_video_view',
                         side_effect=limited):
             job.process()

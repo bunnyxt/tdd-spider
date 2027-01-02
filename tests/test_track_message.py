@@ -163,15 +163,15 @@ class RuleTest(unittest.TestCase):
         m = self.store.send(70, 'include')
 
         def gone(aid, service):
-            raise CodeError('get_video_view', dict, {'aid': aid}, {'code': -404}, -404)
+            raise CodeError('get_video_view_profile', dict, {'aid': aid}, {'code': -404}, -404)
         with self.assertLogs('task', level='WARNING'):
             tm.process_due_batch(None, create_video=gone)
         self.assertEqual(self.store.status(m), (SKIPPED, 'unavailable'))
 
     def test_only_a_video_detail_answer_of_gone_skips_an_include(self):
-        cases = [('get_video_view', -404, SKIPPED), ('get_video_view', 62002, SKIPPED),
-                 ('get_video_view', 62012, SKIPPED), ('get_video_view', -500, PENDING),
-                 ('get_video_view', -504, PENDING), ('get_video_view', 62004, PENDING),
+        cases = [('get_video_view_profile', -404, SKIPPED), ('get_video_view_profile', 62002, SKIPPED),
+                 ('get_video_view_profile', 62012, SKIPPED), ('get_video_view_profile', -500, PENDING),
+                 ('get_video_view_profile', -504, PENDING), ('get_video_view_profile', 62004, PENDING),
                  ('get_video_tags', -404, PENDING),   # video fine, tags failed
                  ('get_member_card', -404, PENDING)]  # e.g. a staff member closed the account
         for i, (endpoint, code, status) in enumerate(cases):
@@ -229,7 +229,7 @@ class RuleTest(unittest.TestCase):
         def flaky(aid, service):
             calls.append(aid)
             if len(calls) == 1:
-                raise CodeError('get_video_view', dict, {'aid': aid}, {'code': -403}, -403)  # login: retry
+                raise CodeError('get_video_view_profile', dict, {'aid': aid}, {'code': -403}, -403)  # login: retry
             self.create(aid, service)
         with self.assertLogs('task', level='WARNING'):
             tm.process_due_batch(None, create_video=flaky)
@@ -244,7 +244,7 @@ class RuleTest(unittest.TestCase):
         def reviewing(aid, service):
             calls.append(aid)
             if len(calls) < 3:
-                raise CodeError('get_video_view', dict, {'aid': aid}, {'code': 62004}, 62004)
+                raise CodeError('get_video_view_profile', dict, {'aid': aid}, {'code': 62004}, 62004)
             self.create(aid, service)
         for due in (0, 600, 600 + 3600):
             self.store.now = due
@@ -353,7 +353,7 @@ class RuleTest(unittest.TestCase):
 
         def fetch(aid, service):
             if aid != 42:
-                endpoint = 'get_video_view' if aid == 40 else 'get_member_card'
+                endpoint = 'get_video_view_profile' if aid == 40 else 'get_member_card'
                 raise CodeError(endpoint, dict, {'aid': aid}, {'code': -404}, -404)
             return mock.Mock()
 

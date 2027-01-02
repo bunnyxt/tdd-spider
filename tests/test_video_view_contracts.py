@@ -18,14 +18,28 @@ BODY = (Path(__file__).parent / 'fixtures' / 'video_view.json').read_bytes()
 
 def make_service(mode, replies, direct=UPSTREAM):
     service = Service(mode=mode, endpoints={
-        'get_video_view': {'direct': direct, 'workers': [worker('profile', PROFILE)]},
-        'get_video_view_trimmed': {'workers': [worker('stats', STATS)]},
+        'get_video_view_profile': {'direct': direct, 'workers': [worker('profile', PROFILE)]},
+        'get_video_view_stats': {'workers': [worker('stats', STATS)]},
     })
     service._session = ScriptedSession(replies)
     return service
 
 
 class VideoViewContractsTest(unittest.TestCase):
+    def test_example_routes_use_the_new_keys_during_a_rolling_upgrade(self):
+        example = Path(__file__).parents[1] / 'service' / 'endpoints.json.example'
+        config = json.loads(example.read_text())
+        for old, new, url in [('get_video_view', 'get_video_view_profile', PROFILE),
+                              ('get_video_view_trimmed', 'get_video_view_stats', STATS)]:
+            self.assertNotIn(old, config)
+            config[new]['workers'] = [worker(new, url)]
+            config[old] = {'workers': [worker(old, 'https://old.invalid/')]}
+        service = Service(mode='worker', endpoints=config)
+        service._session = ScriptedSession({PROFILE: [response(200, BODY)], STATS: [response(200, BODY)]})
+        self.assertEqual(service.get_video_view_profile({'aid': 7}).aid, 7)
+        self.assertEqual(service.get_video_view_stats({'aid': 7}).aid, 7)
+        self.assertEqual(service._session.calls, [PROFILE, STATS])
+
     def test_same_collection_and_parts_across_transports(self):
         direct = make_service('direct', {UPSTREAM: [response(200, BODY), response(200, BODY)]})
         raw = direct.get_video_view_raw({'aid': 7})
@@ -75,8 +89,8 @@ class VideoViewContractsTest(unittest.TestCase):
         direct = make_service('direct', {UPSTREAM: [response(200, body)]})
         self.assertEqual(direct.get_video_view_raw({'aid': 7}), body)
         remote = make_service('worker', {PROFILE: [response(200, body)], STATS: [response(200, body)]})
-        for method, endpoint in [(remote.get_video_view_profile, 'get_video_view'),
-                                 (remote.get_video_view_stats, 'get_video_view_trimmed')]:
+        for method, endpoint in [(remote.get_video_view_profile, 'get_video_view_profile'),
+                                 (remote.get_video_view_stats, 'get_video_view_stats')]:
             with self.assertRaises(CodeError) as error:
                 method({'aid': 7})
             self.assertEqual((error.exception.endpoint, error.exception.code), (endpoint, -404))

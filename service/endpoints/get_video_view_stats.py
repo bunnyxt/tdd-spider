@@ -3,7 +3,7 @@ from typing import Callable, Optional
 from ..error import CodeError, FormatError
 from ..response import VideoViewStat, VideoViewStats
 
-ENDPOINT = 'get_video_view_trimmed'
+ENDPOINT = 'get_video_view_stats'
 RESULT_TYPE = VideoViewStats
 
 
