@@ -293,6 +293,13 @@ nothing.
 | `member.last_video_aid`, random video pool | Database functions consider tracked videos only. |
 | `42_`, `71_`, `72_` | Unchanged. |
 
+The metadata refresh orders tracked videos by `added` ascending, then by
+`aid` ascending for videos added in the same second. It refreshes the last
+5,000 every day, including unavailable videos. Earlier videos rotate by
+zero-based position modulo seven, starting with Monday. The statistics job
+orders each scan by `aid` ascending and keeps the hourly tier ahead of the
+four-hour tier when both run.
+
 ### Track messages (`81_`)
 
 An external ingestion service decides which videos to stop or resume

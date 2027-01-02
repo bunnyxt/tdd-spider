@@ -10,18 +10,12 @@ from test_remaining_script_run_records import _load
 
 
 class FakeConnection:
-    """rows: (aid, tracked) in candidate-query order; untracked aids come from their own query."""
-    def __init__(self, rows=(), rowcount=0):
-        self.rows, self.rowcount, self.statements = list(rows), rowcount, []
+    def __init__(self, rowcount=0):
+        self.rowcount, self.statements = rowcount, []
 
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
-        if 'NOT tracked' in sql:
-            result = [(aid,) for aid, tracked in self.rows if not tracked]
-        else:
-            result = [(aid,) for aid, _ in self.rows]
-        return mock.Mock(fetchall=mock.Mock(return_value=result), fetchone=mock.Mock(return_value=None),
-                         rowcount=self.rowcount)
+        return mock.Mock(fetchall=mock.Mock(return_value=[]), rowcount=self.rowcount)
 
 
 def use(connection):
@@ -61,14 +55,6 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(queries.query_all_update_video_aids(False), [1, 7])
         self.assertEqual(queries.query_freq_update_video_aids(2, True), [9])
         self.assertEqual(queries.query_freq_update_video_aids(1, False), [1])
-
-
-class MetadataSelectionTest(unittest.TestCase):
-    def test_metadata_refresh_keeps_the_original_query_and_order(self):
-        conn = FakeConnection([(5, True), (2, False), (9, True), (1, True)])
-        with use(conn):
-            self.assertEqual(queries.query_all_video_aids(), [5, 9, 1])
-        self.assertEqual(conn.statements[0][0], 'SELECT aid FROM tdd_video')
 
 
 class DerivedFieldTest(unittest.TestCase):

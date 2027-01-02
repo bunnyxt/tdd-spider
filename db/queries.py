@@ -27,19 +27,12 @@ def query_member_via_mid(mid: int) -> TddMember | None:
         return TddMember(**{key: epoch(value) for key, value in row.items()}) if row else None
 
 
-def _untracked_aids(conn) -> set[int]:
-    return {row[0] for row in conn.execute('SELECT aid FROM tdd_video WHERE NOT tracked').fetchall()}
-
-
 def query_all_video_aids() -> list[int]:
-    # Metadata refresh includes unavailable videos so their status can recover,
-    # but skips untracked ones. The candidate query is unchanged, so its result
-    # order (which 15_ groups by position) is too; untracked ones are dropped
-    # in Python.
+    # Keep unavailable videos eligible for recovery. The daily refresh takes
+    # the last 5000 tracked videos, breaking same-second ties by aid.
     with engine.connection() as conn:
-        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video').fetchall()]
-        untracked = _untracked_aids(conn)
-    return [aid for aid in aids if aid not in untracked]
+        return [row[0] for row in conn.execute(
+            'SELECT aid FROM tdd_video WHERE tracked ORDER BY added, aid').fetchall()]
 
 
 def query_all_member_mids() -> list[int]:

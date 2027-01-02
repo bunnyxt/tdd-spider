@@ -46,17 +46,25 @@ class CandidateRotationTest(unittest.TestCase):
         connection.executemany('INSERT INTO tdd_video VALUES (?, ?, ?, ?, ?)', rows)
         with mock.patch.object(queries.engine, 'connection', return_value=connection):
             aids = queries.query_all_video_aids()
-        self.assertEqual(aids, [row[0] for row in rows])
+        self.assertEqual(aids, [8, 9, 2**32, 7])
         self.assertTrue(all(isinstance(aid, int) for aid in aids))
 
-    def test_metadata_candidates_skip_untracked_videos_in_scan_order(self):
+    def test_daily_cutoff_uses_tracked_rows_and_breaks_same_second_ties_by_aid(self):
         connection = sqlite3.connect(':memory:')
         self.addCleanup(connection.close)
-        connection.execute('CREATE TABLE tdd_video (aid BIGINT, code INTEGER, state INTEGER, tracked BOOLEAN)')
-        connection.executemany('INSERT INTO tdd_video VALUES (?, ?, ?, ?)',
-                               [(9, 0, 0, 1), (3, -404, 0, 1), (5, 0, 0, 0), (1, 0, 0, 1)])
+        connection.execute('CREATE TABLE tdd_video (aid BIGINT PRIMARY KEY, added BIGINT, tracked BOOLEAN)')
+        # The oldest video has the largest aid. The next eight share a second
+        # with the first daily video. Neither untracked row occupies a slot.
+        rows = [(9000, 1, True), (9001, 3, False)]
+        rows.extend((aid, 2, aid != 4) for aid in range(5009, 0, -1))
+        connection.executemany('INSERT INTO tdd_video VALUES (?, ?, ?)', rows)
+        statements = []
+        connection.set_trace_callback(statements.append)
         with mock.patch.object(queries.engine, 'connection', return_value=connection):
-            self.assertEqual(queries.query_all_video_aids(), [9, 3, 1])
+            aids = queries.query_all_video_aids()
+        self.assertEqual(len([s for s in statements if s.upper().startswith('SELECT')]), 1)
+        self.assertEqual(aids[-5000:], list(range(10, 5010)))
+        self.assertEqual(aids[:-5000], [9000, 1, 2, 3, 5, 6, 7, 8, 9])
 
     def test_member_candidates_skip_members_without_tracked_videos(self):
         connection = sqlite3.connect(':memory:')
