@@ -62,22 +62,16 @@ def query_all_member_mids() -> list[int]:
 
 
 def _update_video_aids(freq: int | None = None, is_tid_30: bool | None = None) -> list[int]:
-    conditions, params = ['code = 0', 'state = 0'], []
+    conditions, params = ['code = 0', 'state = 0', 'tracked'], []
     if freq is not None:
         conditions.append('freq = %s')
         params.append(freq)
     if is_tid_30 is not None:
         conditions.append('tid = %s' if is_tid_30 else 'tid <> %s')
         params.append(30)
-    where = ' AND '.join(conditions)
+    sql = 'SELECT aid FROM tdd_video WHERE ' + ' AND '.join(conditions) + ' ORDER BY aid'
     with engine.connection() as conn:
-        # Same candidate query as before tracking existed; filter untracked in Python.
-        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video WHERE ' + where, tuple(params)).fetchall()]
-        untracked = _untracked_aids(conn)
-    selected = [aid for aid in aids if aid not in untracked]
-    if len(selected) < len(aids):
-        logger.info('Skip %d untracked of %d candidate video(s).', len(aids) - len(selected), len(aids))
-    return selected
+        return [row[0] for row in conn.execute(sql, tuple(params)).fetchall()]
 
 
 def query_all_update_video_aids(is_tid_30: bool | None = None) -> list[int]:

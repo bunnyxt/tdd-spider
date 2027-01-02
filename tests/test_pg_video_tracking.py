@@ -13,7 +13,7 @@ from uuid import uuid4
 from db.basic import engine
 from db.hourly import update_video_activity
 from db.queries import (query_all_update_video_aids, query_all_member_mids, query_all_video_aids,
-                        query_member_total_stat_inputs)
+                        query_freq_update_video_aids, query_member_total_stat_inputs)
 from util.member_total_stat import aggregate_member_stats
 
 
@@ -69,10 +69,23 @@ class PostgresVideoTrackingTest(unittest.TestCase):
         self.set_tracked(True, [a[2]])
         self.assertEqual(self.last_video(), {m[0]: a[2], m[1]: a[2], m[2]: None})
 
-    def test_candidate_lists_keep_the_original_query_order(self):
+    def test_stats_candidates_order_by_aid_within_each_tier(self):
+        a = self.aids
+        self.set_tracked(False, [a[1]])
+        with engine.connection() as conn:
+            conn.execute('UPDATE tdd_video SET freq = 1 WHERE aid = %s', (a[2],))
+
+        def fixtures(rows):
+            return [aid for aid in rows if aid in a]
+
+        self.assertEqual(fixtures(query_all_update_video_aids()), [a[0], a[2], a[3]])
+        self.assertEqual(fixtures(query_freq_update_video_aids(2)), [a[0], a[3]])
+        self.assertEqual(fixtures(query_freq_update_video_aids(1)), [a[2]])
+
+    def test_metadata_candidates_keep_the_original_query_order(self):
         # 15_ groups candidates by list position, so with every video tracked
         # the lists must equal the pre-tracking queries, order included.
-        full, metadata = 'SELECT aid FROM tdd_video WHERE code = 0 AND state = 0', 'SELECT aid FROM tdd_video'
+        metadata = 'SELECT aid FROM tdd_video'
         with engine.connection() as conn, conn.transaction():
             untracked = [r[0] for r in conn.execute('SELECT aid FROM tdd_video WHERE NOT tracked').fetchall()]
             conn.execute('UPDATE tdd_video SET tracked = true WHERE NOT tracked')
@@ -82,12 +95,10 @@ class PostgresVideoTrackingTest(unittest.TestCase):
             with engine.connection() as conn:
                 return [r[0] for r in conn.execute(sql).fetchall()]
         self.assertEqual(query_all_video_aids(), original(metadata))
-        self.assertEqual(query_all_update_video_aids(), original(full))
 
         # Untracking drops the video and leaves the others in place.
         self.set_tracked(False, [self.aids[1]])
         self.assertEqual(query_all_video_aids(), [x for x in original(metadata) if x != self.aids[1]])
-        self.assertEqual(query_all_update_video_aids(), [x for x in original(full) if x != self.aids[1]])
 
     def test_activity_change_count_skips_untracked(self):
         a = self.aids

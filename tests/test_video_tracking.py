@@ -6,6 +6,7 @@ from unittest import mock
 from db import hourly, queries
 from runrecord._sqlite import sqlite3
 from task import AlreadyExistError
+from test_remaining_script_run_records import _load
 
 
 class FakeConnection:
@@ -28,29 +29,41 @@ def use(connection):
 
 
 class SelectionTest(unittest.TestCase):
-    def test_full_scan_skips_untracked(self):
-        conn = FakeConnection([(1, True), (2, False), (3, True)])
-        with use(conn), self.assertLogs('db', level='INFO') as logs:
-            self.assertEqual(queries.query_all_update_video_aids(), [1, 3])
-        self.assertIn('Skip 1 untracked of 3', logs.output[0])
-        self.assertEqual(conn.statements[0][0], 'SELECT aid FROM tdd_video WHERE code = 0 AND state = 0')
+    def setUp(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE tdd_video (aid BIGINT, code INT, state INT, tracked BOOLEAN, freq INT, tid INT)')
+        db.executemany('INSERT INTO tdd_video VALUES (?, ?, ?, ?, ?, ?)', [
+            (9, 0, 0, True, 2, 30), (2, 0, 0, True, 1, 30), (7, 0, 0, True, 2, 3),
+            (1, 0, 0, True, 1, 3), (5, 0, 0, True, 0, None),
+            (8, 0, 0, False, 2, 30), (3, 0, 0, False, 1, 3),
+            (4, -404, 0, True, 2, 30), (6, 0, -4, True, 1, 3),
+        ])
+        # Run the actual candidate SQL with SQLite's parameter placeholders.
+        conn = mock.Mock()
+        conn.execute.side_effect = lambda sql, params=(): db.execute(sql.replace('%s', '?'), params)
+        self.execute = conn.execute
+        self.enterContext(use(conn))
 
-    def test_frequency_selection_skips_untracked(self):
-        conn = FakeConnection([(1, False), (2, True)])
-        with use(conn):
-            self.assertEqual(queries.query_freq_update_video_aids(2), [2])
-        self.assertEqual(conn.statements[0][1], (2,))
+    def test_full_and_hourly_scans_order_each_tier_by_aid(self):
+        script = _load('51_hourly-video-record-add.py')
+        for time_label, expected, calls in (
+                ('04:00', [1, 2, 5, 7, 9], 1),
+                ('05:00', [7, 9], 1),
+                ('08:00', [7, 9, 1, 2], 2)):
+            with self.subTest(time_label=time_label):
+                self.execute.reset_mock()
+                self.assertEqual(script.get_need_insert_aid_list(time_label), expected)
+                self.assertEqual(self.execute.call_count, calls)
 
-    def test_mostly_untracked_candidates_are_still_skipped(self):
-        rows = [(aid, aid > 6) for aid in range(1, 11)]  # 6 of 10 untracked
-        with use(FakeConnection(rows)):
-            self.assertEqual(queries.query_all_update_video_aids(), [7, 8, 9, 10])
+    def test_optional_tid_filter_applies_with_and_without_frequency(self):
+        self.assertEqual(queries.query_all_update_video_aids(True), [2, 9])
+        self.assertEqual(queries.query_all_update_video_aids(False), [1, 7])
+        self.assertEqual(queries.query_freq_update_video_aids(2, True), [9])
+        self.assertEqual(queries.query_freq_update_video_aids(1, False), [1])
 
-    def test_all_tracked_keeps_every_candidate_in_order(self):
-        rows = [(aid, True) for aid in (5, 3, 9)]
-        with use(FakeConnection(rows)):
-            self.assertEqual(queries.query_all_update_video_aids(), [5, 3, 9])
 
+class MetadataSelectionTest(unittest.TestCase):
     def test_metadata_refresh_keeps_the_original_query_and_order(self):
         conn = FakeConnection([(5, True), (2, False), (9, True), (1, True)])
         with use(conn):
