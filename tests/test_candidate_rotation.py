@@ -1,4 +1,4 @@
-"""Recent-N and weekday grouping use the given candidate order unchanged."""
+"""Profile refreshes take the newest candidates daily and group older IDs by weekday."""
 import tempfile
 import unittest
 from unittest import mock
@@ -11,31 +11,37 @@ from test_remaining_script_run_records import _load
 
 
 class CandidateRotationTest(unittest.TestCase):
-    def test_fixed_unsorted_video_and_member_candidates_keep_legacy_grouping(self):
-        for filename,method,query,jobname,limit in (
-            ('15_update-video-info.py','update_video_info','query_all_video_aids','UpdateVideoJob',5000),
-            ('16_update-member-info.py','update_member_info','query_all_member_mids','UpdateMemberJob',1000)):
+    def test_daily_tail_and_weekly_ids_survive_removing_an_earlier_candidate(self):
+        for filename, method, query, jobname, limit in (
+                ('15_update-video-info.py', 'update_video_info', 'query_all_video_aids', 'UpdateVideoJob', 5000),
+                ('16_update-member-info.py', 'update_member_info', 'query_all_member_mids', 'UpdateMemberJob', 1000)):
             script = _load(filename)
-            candidates = list(range(limit+28,0,-1))
-            service = mock.Mock(stats=NullApiStatTracker())
-            for weekday in range(7):
-                selected = []
-                def job(name,queue,service):
-                    if not selected:
-                        selected.extend(item for item in queue.queue if item is not None)
-                    return object()
-                pool = mock.Mock()
-                pool.join.return_value = JobStat()
-                with self.subTest(script=filename,weekday=weekday), tempfile.TemporaryDirectory() as directory, \
-                     mock.patch.dict('os.environ',{'TDD_RUN_RECORD_DB':directory+'/runs.sqlite3'}), \
-                     mock.patch.object(script,'Service',return_value=service), \
-                     mock.patch.object(script,query,return_value=candidates), \
-                     mock.patch.object(script,jobname,side_effect=job), \
-                     mock.patch.object(script,'JobPool',return_value=pool), \
-                     mock.patch.object(script,'get_week_day',return_value=weekday):
-                    getattr(script,method)()
-                expected = candidates[-limit:] + [value for index,value in enumerate(candidates[:-limit]) if index%7 == weekday]
-                self.assertEqual(selected,expected)
+            daily = list(range(10000, 10000 + limit))
+            older = [21, 13, 12, 11, 10, 9, 8, 7]
+            # Both 21 and 7 belong to Monday. Removing 21 must leave 7
+            # on Monday and all six other weekdays unchanged.
+            for remove_first in (False, True):
+                candidates = (older[1:] if remove_first else older) + daily
+                monday = [7] if remove_first else [21, 7]
+                for weekday, weekly in enumerate((monday, [8], [9], [10], [11], [12], [13])):
+                    with self.subTest(script=filename, weekday=weekday, remove_first=remove_first):
+                        selected = self.queued_ids(script, method, query, jobname, candidates, weekday)
+                        self.assertEqual(selected, daily + weekly)
+
+    def queued_ids(self, script, method, query, jobname, candidates, weekday):
+        service = mock.Mock(stats=NullApiStatTracker())
+        pool = mock.Mock()
+        pool.join.return_value = JobStat()
+        with (tempfile.TemporaryDirectory() as directory,
+              mock.patch.dict('os.environ', {'TDD_RUN_RECORD_DB': directory + '/runs.sqlite3'}),
+              mock.patch.object(script, 'Service', return_value=service),
+              mock.patch.object(script, query, return_value=candidates),
+              mock.patch.object(script, jobname) as job,
+              mock.patch.object(script, 'JobPool', return_value=pool),
+              mock.patch.object(script, 'get_week_day', return_value=weekday)):
+            getattr(script, method)()
+        queue = job.call_args.args[1]
+        return [item for item in queue.queue if item is not None]
 
     def test_metadata_candidates_include_old_and_unavailable_videos(self):
         connection = sqlite3.connect(':memory:')

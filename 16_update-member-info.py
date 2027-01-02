@@ -28,10 +28,10 @@ def update_member_info():
 
         # TODO: add top 200 follower mids
 
-        # for the rest, add 1 / 7 of them, according to the week day (0-6)
+        # Keep older IDs on the same weekday when other candidates change (Monday = 0).
         week_day = get_week_day()
-        for idx, mid in enumerate(all_mids[:-1000]):
-            if idx % 7 == week_day:
+        for mid in all_mids[:-1000]:
+            if mid % 7 == week_day:
                 mids.append(mid)
 
         logger.info(f'Will update {len(mids)} members info.')

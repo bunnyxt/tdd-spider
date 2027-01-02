@@ -28,10 +28,10 @@ def update_video_info():
 
         # TODO: add top 1000 view aids
 
-        # for the rest, add 1 / 7 of them, according to the week day (0-6)
+        # Keep older IDs on the same weekday when other candidates change (Monday = 0).
         week_day = get_week_day()
-        for idx, aid in enumerate(all_aids[:-5000]):
-            if idx % 7 == week_day:
+        for aid in all_aids[:-5000]:
+            if aid % 7 == week_day:
                 aids.append(aid)
 
         logger.info(f'Will update {len(aids)} videos info.')
