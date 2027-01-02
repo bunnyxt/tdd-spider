@@ -181,10 +181,10 @@ class SummaryScriptRunRecordTest(unittest.TestCase):
         service = _FakeServiceWithApiStats()
 
         with mock.patch.object(m, 'Service', return_value=service), \
-             mock.patch.object(m, 'query_all_member_mids',
-                               lambda: []), \
+             mock.patch.object(m, 'query_all_member_mids', return_value=[]) as candidates, \
              mock.patch.object(m, 'JobPool', lambda *a, **kw: _FakePool(merged)):
             m.update_member_info()
+        candidates.assert_called_once_with(order_by_added=True)
 
         (run_id, script_name, status, finished_at), = self._runs()
         self.assertEqual(script_name, '16_update-member-info')

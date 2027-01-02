@@ -32,24 +32,25 @@ def _untracked_aids(conn) -> set[int]:
 
 
 def query_all_video_aids() -> list[int]:
-    # Metadata refresh includes unavailable videos so their status can recover,
-    # but skips untracked ones. The candidate query is unchanged, so its result
-    # order (which 15_ groups by position) is too; untracked ones are dropped
-    # in Python.
+    # Keep unavailable videos eligible for recovery. The daily refresh takes
+    # the last 5000 tracked videos, breaking same-second ties by aid.
     with engine.connection() as conn:
-        aids = [row[0] for row in conn.execute('SELECT aid FROM tdd_video').fetchall()]
-        untracked = _untracked_aids(conn)
-    return [aid for aid in aids if aid not in untracked]
+        return [row[0] for row in conn.execute(
+            'SELECT aid FROM tdd_video WHERE tracked ORDER BY added, aid').fetchall()]
 
 
-def query_all_member_mids() -> list[int]:
+def query_all_member_mids(*, order_by_added: bool = False) -> list[int]:
     """Members to refresh: all, except those whose every video is untracked.
 
     Owner and staff both count as participation. A member without any video
-    keeps being refreshed, as before.
+    keeps being refreshed, as before. Only the profile refresh groups members
+    by position and needs them in creation order.
     """
+    sql = 'SELECT mid FROM tdd_member'
+    if order_by_added:
+        sql += ' ORDER BY added, mid'
     with engine.connection() as conn:
-        mids = [row[0] for row in conn.execute('SELECT mid FROM tdd_member').fetchall()]
+        mids = [row[0] for row in conn.execute(sql).fetchall()]
         skipped = {row[0] for row in conn.execute(
             'SELECT p.mid FROM ('
             'SELECT v.mid, v.tracked FROM tdd_video v WHERE v.mid IS NOT NULL '

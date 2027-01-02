@@ -51,12 +51,6 @@ class SelectionTest(unittest.TestCase):
         with use(FakeConnection(rows)):
             self.assertEqual(queries.query_all_update_video_aids(), [5, 3, 9])
 
-    def test_metadata_refresh_keeps_the_original_query_and_order(self):
-        conn = FakeConnection([(5, True), (2, False), (9, True), (1, True)])
-        with use(conn):
-            self.assertEqual(queries.query_all_video_aids(), [5, 9, 1])
-        self.assertEqual(conn.statements[0][0], 'SELECT aid FROM tdd_video')
-
 
 class DerivedFieldTest(unittest.TestCase):
     def run_write(self, function, *args):

@@ -293,6 +293,15 @@ nothing.
 | `member.last_video_aid`, random video pool | Database functions consider tracked videos only. |
 | `42_`, `71_`, `72_` | Unchanged. |
 
+The video and member profile jobs order eligible rows by ascending `added`.
+For rows added in the same second, they use ascending `aid` for videos and
+ascending `mid` for members. Each day, `15_` refreshes the last 5,000 tracked
+videos (including unavailable ones) and `16_` refreshes the last 1,000
+eligible members. Earlier videos refresh on the weekday given by `aid % 7`,
+and earlier members use `mid % 7` (Monday = 0, Sunday = 6). Adding or removing
+other candidates does not shift an ID to a different weekday while it
+remains in the weekly group.
+
 ### Track messages (`81_`)
 
 An external ingestion service decides which videos to stop or resume
